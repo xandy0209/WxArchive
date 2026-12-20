@@ -56,6 +56,10 @@ def cmd_scan(args):
 def cmd_export(args):
     cfg = cfgmod.load_config()
     out_dir = Path(args.out or cfg["out_dir"]).expanduser().resolve()
+    try:
+        months = core.parse_months_spec(args.months)
+    except ValueError as e:
+        raise SystemExit(str(e))
     sessions = _ensure_sessions()
     if args.all:
         convs = [(str(s["idx"]), s["name"], s["cid"]) for s in sessions]
@@ -83,9 +87,16 @@ def cmd_export(args):
             log("阶段: %s" % ev.get("stage"))
 
     log("导出 %d 个会话 -> %s（%s）" % (len(convs), out_dir, "续跑" if not args.force else "全新"))
-    summary = core.export_convs(convs, out_dir, resume=not args.force, log=log, progress=progress)
+    if months:
+        log("备份年月：%s（仅导出所选年月内的消息）" % core.month_filter_label(months))
+    summary = core.export_convs(convs, out_dir, resume=not args.force, log=log, progress=progress, months=months)
     print("\n完成: %d 个会话, %d 个文件, 写入 %.1f MB" % (
         summary["sessions"], summary["files"], summary["written_bytes"] / 1048576.0))
+    if summary.get("month_filter"):
+        print("备份年月: %s（跳过所选年月无消息的会话 %d 个）" % (
+            core.month_filter_label(summary["month_filter"]), summary.get("skipped_no_messages", 0)))
+        for x in (summary.get("skipped") or []):
+            print("  - 跳过 %s %s（所选年月无消息）" % (x.get("idx"), x.get("name")))
     gt = summary.get("gaps_totals") or {}
     print("缺口: 仅缩略图图片 %d、缺原件文件 %d、缺语音 %d、缺视频原件 %d、视频文件不完整 %d、缺表情 %d（详见 gaps.md）" % (
         gt.get("thumb_only_images", 0), gt.get("missing_files", 0),
@@ -148,6 +159,7 @@ def main(argv=None):
     ep.add_argument("--all", action="store_true", help="导出清单内全部会话")
     ep.add_argument("--pick", help="按清单序号导出，如 1,3,5-8")
     ep.add_argument("--out", help="输出目录（默认取配置）")
+    ep.add_argument("--months", help="只导出指定年月的消息，如 2026-08 或 2026-08,2026-09 或 2026-08~2026-10 或 2026（整年）；默认全部")
     ep.add_argument("--force", action="store_true", help="清空输出目录后全新导出（默认续跑：跳过已导出）")
     ep.set_defaults(func=cmd_export)
 

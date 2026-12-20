@@ -23,7 +23,7 @@ def _reset_job():
         "running": False, "phase": "idle", "total": 0, "done": 0, "current": "",
         "started_at": None, "finished_at": None,
         "log": [], "rows": [], "result": None, "error": None,
-        "out_dir": None,
+        "out_dir": None, "months": None,
     })
 
 
@@ -38,7 +38,7 @@ def _snap():
             "started_at": JOB["started_at"], "finished_at": JOB["finished_at"],
             "log": JOB["log"][-160:], "rows": JOB["rows"][-40:],
             "result": JOB["result"], "error": JOB["error"],
-            "out_dir": JOB["out_dir"],
+            "out_dir": JOB["out_dir"], "months": JOB.get("months"),
         }
 
 
@@ -58,7 +58,7 @@ def _exported_info(out_dir):
     return info
 
 
-def _run_job(convs, out_dir):
+def _run_job(convs, out_dir, months=None):
     def log(msg):
         with JOB_LOCK:
             JOB["log"].append("[%s] %s" % (time.strftime("%H:%M:%S"), msg))
@@ -82,7 +82,7 @@ def _run_job(convs, out_dir):
                     JOB["rows"].append({
                         "idx": ev.get("idx"), "name": ev.get("name"),
                         "messages": ev.get("messages"), "status": evn,
-                        "error": ev.get("error"),
+                        "error": ev.get("error"), "reason": ev.get("reason"),
                     })
             elif t == "stage":
                 JOB["phase"] = "正在生成归档索引与校验清单…" if ev.get("stage") == "write_archives" else str(ev.get("stage"))
@@ -90,8 +90,10 @@ def _run_job(convs, out_dir):
                 JOB["phase"] = "finishing"
 
     try:
+        if months:
+            log("备份年月：%s（仅导出所选年月内的消息）" % core.month_filter_label(months))
         summary = core.export_convs(convs, out_dir, resume=True, log=log, progress=progress,
-                                    cancelled=lambda: CANCEL["flag"])
+                                    cancelled=lambda: CANCEL["flag"], months=months)
         with JOB_LOCK:
             JOB["result"] = summary
             JOB["phase"] = "done"
@@ -192,6 +194,18 @@ class Handler(BaseHTTPRequestHandler):
             convs = [(str(s["idx"]), s["name"], s["cid"]) for s in sessions if str(s["idx"]) in idset]
             if not convs:
                 return self._json({"ok": False, "error": "未匹配到所选会话，请重新扫描"}, 400)
+            raw_months = body.get("months")
+            months = None
+            if raw_months not in (None, "", []):
+                try:
+                    if isinstance(raw_months, str):
+                        months = core.parse_months_spec(raw_months)
+                    elif isinstance(raw_months, list):
+                        months = core.normalize_months(raw_months)
+                    else:
+                        return self._json({"ok": False, "error": "months 参数格式不正确"}, 400)
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)}, 400)
             out_dir = str(body.get("out_dir") or "").strip() or cfg["out_dir"]
             out_dir = str(Path(out_dir).expanduser())
             cfg["out_dir"] = out_dir
@@ -203,10 +217,12 @@ class Handler(BaseHTTPRequestHandler):
                 JOB["total"] = len(convs)
                 JOB["started_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 JOB["out_dir"] = out_dir
+                JOB["months"] = months
             CANCEL["flag"] = False
-            t = threading.Thread(target=_run_job, args=(convs, out_dir), daemon=True)
+            t = threading.Thread(target=_run_job, args=(convs, out_dir, months), daemon=True)
             t.start()
-            return self._json({"ok": True, "total": len(convs), "out_dir": out_dir})
+            return self._json({"ok": True, "total": len(convs), "out_dir": out_dir,
+                               "months": months, "month_filter": months})
         if p == "/api/config":
             if "out_dir" in body and str(body["out_dir"]).strip():
                 cfg["out_dir"] = str(Path(str(body["out_dir"]).strip()).expanduser())

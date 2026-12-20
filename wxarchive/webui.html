@@ -137,6 +137,9 @@
   .chk input { width: 15px; height: 15px; accent-color: var(--accent); }
   .hint { font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mrange { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px; }
+  .mrange .msep { font-size: 12px; color: var(--text-3); }
+  tbody tr.out-range { opacity: .42; }
 
   .bar { height: 8px; border-radius: 99px; background: #eceff3; overflow: hidden; }
   .bar > i { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #07c160, #33d685); transition: width .3s; }
@@ -269,7 +272,16 @@
             <button class="btn small" id="btnPickDir" hidden title="选择输出目录">浏览…</button>
           </div>
         </label>
-        <div class="hint">导出的归档（index.html / 各会话页面 / 媒体 / 校验清单）写入此目录。已导出的会话再次导出会自动跳过，只补新增或上次失败的会话。</div>
+        <div class="hint">导出的归档（index.html / 各会话页面 / 媒体 / 校验清单）写入此目录。已导出的会话再次导出会自动跳过，只补新增或上次失败的会话（备份年月变化时会重导对应会话）。</div>
+        <label class="f">备份年月
+          <div class="mrange">
+            <select id="mFrom" title="起始年月"></select>
+            <span class="msep">至</span>
+            <select id="mTo" title="结束年月"></select>
+          </div>
+        </label>
+        <div class="hint" id="mHint">默认「不限」= 导出所选会话的全部消息。选择了年月则只导出该范围内的消息；所选年月内没有消息的会话会自动跳过（列表里会变淡）。</div>
+        <div class="hint" id="mStats" style="color:var(--text-2)"></div>
         <div style="display:flex;gap:8px;margin-top:2px">
           <button class="btn primary" id="btnExport" style="flex:1">开始导出</button>
           <button class="btn danger" id="btnCancel" disabled>取消</button>
@@ -299,6 +311,7 @@
   var S = {
     sessions: [], count: 0, scannedAt: null, config: null, exported: { cids: [], dirs: [], exists: false },
     job: null, selected: new Set(), filterText: "", filterKind: "all", filterExp: "all",
+    monthFrom: "", monthTo: "", monthList: [], monthMaps: {}, byIdx: {}, monthsLegacy: false,
     sortKey: null, sortDir: null,
     jobRunning: false, lastFinishedAt: null, loadedOnce: false,
     desktop: false, desktopInit: false, keyInfo: null
@@ -370,6 +383,8 @@
     renderKey(doc.key);
     if (doc.version) $("meta").dataset.version = doc.version;
     syncFormFromConfig(true);
+    rebuildMonthData();
+    rebuildMonthOptions();
     renderMeta();
     refreshCheckAll();
     renderTable();
@@ -391,6 +406,114 @@
     var cfg = S.config; if (!cfg) return;
     if (force || document.activeElement !== $("outDir")) $("outDir").value = cfg.out_dir || "";
   }
+
+  // ---- 备份年月 ----
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function monthOfTs(ts) {
+    var d = new Date(Number(ts) * 1000);
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1);
+  }
+  function sessionMonthMap(s) {
+    if (s && s.months && typeof s.months === "object") return s.months;
+    // 兼容旧版会话清单（未含按月统计）：按首末消息时间推导月份范围，条数未知（null）
+    var a = Number(s && s.first_ts) || 0, b = Number(s && s.last_ts) || 0, m = {};
+    if (!a || !b) return m;
+    var k = monthOfTs(a), end = monthOfTs(b), guard = 0;
+    while (k <= end && guard++ < 1200) {
+      m[k] = null;
+      var y = Number(k.slice(0, 4)), mo = Number(k.slice(5, 7));
+      mo++; if (mo > 12) { mo = 1; y++; }
+      k = y + "-" + pad2(mo);
+    }
+    return m;
+  }
+  function rebuildMonthData() {
+    var set = {}, maps = {}, byIdx = {}, legacy = false;
+    S.sessions.forEach(function (s) {
+      if (!(s && s.months && typeof s.months === "object")) legacy = true;
+      var m = sessionMonthMap(s);
+      maps[s.idx] = m; byIdx[s.idx] = s;
+      Object.keys(m).forEach(function (k) { set[k] = 1; });
+    });
+    S.monthMaps = maps; S.byIdx = byIdx;
+    S.monthList = Object.keys(set).sort();
+    S.monthsLegacy = legacy;
+  }
+  function rebuildMonthOptions() {
+    var list = S.monthList || [];
+    [["mFrom", "monthFrom"], ["mTo", "monthTo"]].forEach(function (pair) {
+      var el = $(pair[0]), cur = S[pair[1]];
+      if (cur && list.indexOf(cur) < 0) cur = "";
+      var html = ['<option value="">不限</option>'];
+      for (var i = 0; i < list.length; i++) {
+        html.push('<option value="' + esc(list[i]) + '">' + esc(list[i]) + '</option>');
+      }
+      el.innerHTML = html.join("");
+      el.value = cur;
+      S[pair[1]] = cur;
+    });
+  }
+  function rangeMonths() {
+    var list = S.monthList || [];
+    var from = S.monthFrom, to = S.monthTo;
+    if ((!from && !to) || !list.length) return null;
+    var a = from ? list.indexOf(from) : 0;
+    var b = to ? list.indexOf(to) : list.length - 1;
+    if (a < 0) a = 0;
+    if (b < 0) b = list.length - 1;
+    if (a > b) { var t = a; a = b; b = t; }
+    return list.slice(a, b + 1);
+  }
+  function rangeLabel(months) {
+    if (!months || !months.length) return "全部";
+    if (months.length === 1) return months[0];
+    return months[0] + " ~ " + months[months.length - 1];
+  }
+  function rangeCountFor(s, months) {
+    if (!months) return Number(s.messages) || 0;
+    var m = S.monthMaps && S.monthMaps[s.idx];
+    if (!m) return null;
+    var total = 0;
+    for (var i = 0; i < months.length; i++) {
+      if (!(months[i] in m)) continue;
+      if (m[months[i]] == null) return null;
+      total += Number(m[months[i]]) || 0;
+    }
+    return total;
+  }
+  function updateMonthHint() {
+    var st = $("mStats"); if (!st) return;
+    var months = rangeMonths();
+    var sel = S.sessions.filter(function (s) { return S.selected.has(s.idx); });
+    if (!sel.length) {
+      st.textContent = "勾选会话后显示所选年月内的消息条数" + (S.monthsLegacy ? "（旧会话清单未含按月统计，重新扫描后可见按月条数）" : "");
+      return;
+    }
+    var all = 0, inr = 0, unknown = false;
+    sel.forEach(function (s) {
+      all += Number(s.messages) || 0;
+      var c = rangeCountFor(s, months);
+      if (c == null) unknown = true; else inr += c;
+    });
+    if (!months) {
+      st.textContent = "已选 " + sel.length + " 个会话 · 全部 " + all + " 条消息" +
+        (S.monthsLegacy ? "（旧会话清单未含按月统计，重新扫描后可见按月条数）" : "");
+    } else {
+      st.textContent = "已选 " + sel.length + " 个会话 · " + rangeLabel(months) + " 内 " +
+        (unknown ? "?" : inr) + " 条 / 全部 " + all + " 条" +
+        (unknown ? "（旧会话清单未含按月统计）" : "");
+    }
+  }
+  $("mFrom").addEventListener("change", function () {
+    S.monthFrom = this.value;
+    if (S.monthFrom && S.monthTo && S.monthFrom > S.monthTo) { S.monthTo = S.monthFrom; $("mTo").value = S.monthTo; }
+    renderTable();
+  });
+  $("mTo").addEventListener("change", function () {
+    S.monthTo = this.value;
+    if (S.monthFrom && S.monthTo && S.monthFrom > S.monthTo) { S.monthFrom = S.monthTo; $("mFrom").value = S.monthFrom; }
+    renderTable();
+  });
 
   function sortVal(s, key) {
     if (key === "last_ts") {
@@ -452,13 +575,18 @@
     updateSortHeader();
     var tb = $("tbody");
     var html = [];
+    var monthsSel = rangeMonths();
+    var monthsSet = null;
+    if (monthsSel) { monthsSet = {}; monthsSel.forEach(function (k) { monthsSet[k] = 1; }); }
     for (var i = 0; i < rows.length; i++) {
       var s = rows[i], sel = S.selected.has(s.idx), ex = exportedSet.has(s.cid);
+      var rc = monthsSet ? rangeCountFor(s, monthsSel) : null;
+      var outRange = !!(monthsSet && rc === 0);
       html.push(
-        '<tr data-idx="' + esc(s.idx) + '" class="' + (sel ? "selected" : (ex ? "sel-exported" : "")) + '">' +
+        '<tr data-idx="' + esc(s.idx) + '" class="' + (sel ? "selected" : (ex ? "sel-exported" : "")) + (outRange ? " out-range" : "") + '">' +
         '<td><input class="ck" type="checkbox" data-idx="' + esc(s.idx) + '"' + (sel ? " checked" : "") + '></td>' +
         '<td class="num">' + esc(s.idx) + '</td>' +
-        '<td class="nm" title="' + esc(s.name + "\n" + s.cid) + '">' + esc(s.name) +
+        '<td class="nm" title="' + esc(s.name + "\n" + s.cid + (outRange ? "\n（所选年月内无消息，导出时会跳过）" : "")) + '">' + esc(s.name) +
           '<span class="tag ' + (s.kind === "群聊" ? "group" : "single") + '">' + esc(s.kind) + '</span>' +
           (ex ? '<span class="tag done">已导出</span>' : '') + '</td>' +
         '<td class="num">' + s.messages + '</td>' +
@@ -484,6 +612,7 @@
       (filteredSelCount() !== S.selected.size ? "（当前筛选 " + rows.length + " 个）" : "");
     $("btnExport").disabled = S.jobRunning || S.selected.size === 0;
     refreshCheckAll();
+    updateMonthHint();
   }
   function filteredSelCount() {
     return filtered().filter(function (s) { return S.selected.has(s.idx); }).length;
@@ -563,14 +692,30 @@
     var ids = Array.from(S.selected);
     var outDir = $("outDir").value.trim();
     if (!outDir) { toast("请填写输出目录"); return; }
+    var months = rangeMonths();
+    var monthsLabel = months ? rangeLabel(months) : "";
+    if (months) {
+      var unknown = false, inr = 0;
+      ids.forEach(function (idx) {
+        var s = S.byIdx[idx];
+        if (!s) { unknown = true; return; }
+        var c = rangeCountFor(s, months);
+        if (c == null) unknown = true; else inr += c;
+      });
+      if (!unknown && inr === 0) {
+        toast("所选会话在 " + monthsLabel + " 内没有消息，请调整备份年月或勾选其他会话");
+        return;
+      }
+    }
     var body = { ids: ids, out_dir: outDir };
+    if (months && months.length) body.months = months;
     api("/api/export", body).then(function (r) {
       if (!r || r.ok === false || r.error) throw new Error((r && r.error) || "启动失败");
       S.selected.clear();
       renderTable();
       var jb = $("resultBox"); jb.hidden = true; jb.innerHTML = "";
       $("btnExport").disabled = true;
-      toast("已开始导出 " + r.total + " 个会话");
+      toast("已开始导出 " + r.total + " 个会话" + (monthsLabel ? "（仅 " + monthsLabel + "）" : ""));
     }).catch(function (e) { toast(e.message); });
   }
   $("btnExport").onclick = doExport;
@@ -662,6 +807,7 @@
           '<span class="k">文件数</span><span class="v">' + (r.files || 0) + '</span>' +
           '<span class="k">本次写入</span><span class="v">' + fmtBytes(r.written_bytes) + '</span>' +
           '<span class="k">缺口</span><span class="v">缩略图 ' + (gt.thumb_only_images || 0) + ' · 缺文件 ' + (gt.missing_files || 0) + ' · 缺语音 ' + (gt.missing_voices || 0) + ' · 缺视频 ' + (gt.missing_videos != null ? gt.missing_videos : (gt.videos_metadata_only || 0)) + ' · 视频不完整 ' + (gt.incomplete_videos || 0) + ' · 缺表情 ' + (gt.missing_emojis || 0) + '</span>' +
+          (r.month_filter && r.month_filter.length ? '<span class="k">备份年月</span><span class="v">' + esc((r.month_filter_label || rangeLabel(r.month_filter))) + (r.skipped_no_messages ? '（跳过无消息 ' + r.skipped_no_messages + ' 个会话）' : '') + '</span>' : '') +
           '</div>');
         var failed = r.failed || {};
         var fkeys = Object.keys(failed);
@@ -685,7 +831,8 @@
       if (rows.length) {
         h.push('<div class="hint">最近处理（新→旧）：<br>' + rows.map(function (x) {
           return esc(x.idx + " " + x.name) + ' · ' + (ROW_STATUS[x.status] || x.status) +
-            (x.messages != null ? " · " + x.messages + " 条" : "") + (x.error ? " · " + esc(x.error) : "");
+            (x.messages != null ? " · " + x.messages + " 条" : "") + (x.reason ? " · " + esc(x.reason) : "") +
+            (x.error ? " · " + esc(x.error) : "");
         }).join("<br>") + '</div>');
       }
       rb.innerHTML = h.join("");

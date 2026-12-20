@@ -71,6 +71,7 @@ def scan(log=_noop):
                 continue
             seen = set()
             st = {"messages": 0, "image": 0, "voice": 0, "video": 0, "file": 0, "emoji": 0}
+            months = {}
             first_ts = 0
             last_ts = 0
             for cur, _name2id, tabs in shard_info:
@@ -85,6 +86,9 @@ def scan(log=_noop):
                     typ = int(lt or 0) & 0xFFFF
                     st["messages"] += 1
                     ct = int(ct or 0)
+                    if ct:
+                        mk = datetime.datetime.fromtimestamp(ct).strftime("%Y-%m")
+                        months[mk] = months.get(mk, 0) + 1
                     if not first_ts or ct < first_ts:
                         first_ts = ct
                     if ct > last_ts:
@@ -116,6 +120,7 @@ def scan(log=_noop):
                 "first_ts": first_ts, "last_ts": last_ts,
                 "first_s": core.ts_str(first_ts) if first_ts else "",
                 "last_s": core.ts_str(last_ts) if last_ts else "",
+                "months": dict(sorted(months.items())),
             })
 
         out.sort(key=lambda r: (-(r["last_ts"] or 0), r["name"]))

@@ -1,5 +1,5 @@
 微信聊天记录导出（WxArchive）macOS 桌面版 使用说明
-版本：1.0.3
+版本：1.0.4
 
 一、运行环境
 - macOS 11 及以上，Apple Silicon（M1/M2/M3/M4 等 arm64）机身；不支持 Intel 机型。
@@ -31,9 +31,15 @@
 4. 导出设置（右侧）：
    - 输出目录：默认 ~/Documents/微信记录导出/当天日期；点「浏览…」可选已有目录
      （例如之前导出的磁盘目录）；修改后自动记住。
+   - 备份年月：起始 / 结束年月默认均为「不限」（导出所选会话的全部消息）；
+     可选择年月范围（如 2026-08 至 2026-09，起止选同一个月即只备份该月），
+     只导出该年月范围内的消息，聊天页副标题与 messages.json 的 month_filter 会记录筛选条件。
+     下方实时显示所选会话在所选年月内的消息条数 / 全部条数；所选年月内无消息的会话在列表中会变淡，
+     导出时自动跳过。消息按本机时区的自然年月划分。
    - 点「开始导出」后在“进度”区查看阶段、当前会话、日志与结果；
      「取消」会在当前会话完成后停止。
-   - 再次对同一目录导出会自动续跑：跳过已导出的会话，只补新增或上次失败的会话。
+   - 再次对同一目录导出会自动续跑：跳过已导出的会话，只补新增或上次失败的会话；
+     若备份年月条件与上次不同，则清掉该会话旧归档并按当前年月重导。
 5. 导出完成后：
    - 点结果区的「打开归档首页」「缺口报告 gaps.md」「说明 README」；
      桌面版会在系统默认浏览器打开对应页面（也可点右上角「在浏览器中打开」使用完整浏览器界面）。
@@ -60,6 +66,8 @@
   ./wxarchive.sh --version
   ./wxarchive.sh scan
   ./wxarchive.sh export --pick 21,94,105,272 --out <输出目录> [--force]
+  ./wxarchive.sh export --pick 21,94 --months 2026-08~2026-10 --out <输出目录>
+    （--months 也可写单月 2026-08、逗号列表 2026-08,2026-09 或整年 2026；不写=导出全部）
   ./wxarchive.sh web [--port 8765] [--no-open]
   ./wxarchive.sh config [--out ...] [--port ...]
   ./wxarchive.sh keyrun extract-key --source wechat --method active --data-root <xwechat_files>
@@ -68,6 +76,7 @@
   /Applications/WxArchive.app/Contents/MacOS/WxArchive --version
   /Applications/WxArchive.app/Contents/MacOS/WxArchive scan
   /Applications/WxArchive.app/Contents/MacOS/WxArchive export --pick 1,3 --out <目录>
+  /Applications/WxArchive.app/Contents/MacOS/WxArchive export --pick 1,3 --months 2026-08 --out <目录>
   /Applications/WxArchive.app/Contents/MacOS/WxArchive web --no-open --port 8765
   /Applications/WxArchive.app/Contents/MacOS/WxArchive config
   /Applications/WxArchive.app/Contents/MacOS/WxArchive app

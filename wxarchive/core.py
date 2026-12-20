@@ -1387,10 +1387,106 @@ def new_stat():
             "miniprogram": 0}
 
 
-def export_one(conv, out_dir, ctx, export_date):
+# ---------------------------------------------------------------- 备份年月筛选
+
+MONTH_KEY_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+
+
+class _NoMessagesInRange:
+    """标记：会话存在消息表，但所选年月范围内没有任何消息。"""
+
+    def __repr__(self):
+        return "NO_MESSAGES_IN_RANGE"
+
+
+NO_MESSAGES_IN_RANGE = _NoMessagesInRange()
+
+
+def parse_months_spec(spec):
+    """解析 --months 参数：'2026-08' / '2026-08,2026-09' / '2026-08~2026-10' / '2026'（整年）。
+
+    返回按时间升序的 'YYYY-MM' 列表；spec 为空返回 None（不限制）；格式错误抛 ValueError。
+    """
+    if spec is None:
+        return None
+    parts = [p.strip() for p in re.split(r"[,，;；\s]+", str(spec).strip()) if p.strip()]
+    if not parts:
+        return None
+    out = set()
+    for part in parts:
+        if "~" in part or "～" in part:
+            a, b = re.split(r"[~～]", part, 1)
+            a, b = a.strip(), b.strip()
+            if not MONTH_KEY_RE.match(a) or not MONTH_KEY_RE.match(b):
+                raise ValueError("无效年月范围: %s（示例 2026-08~2026-10）" % part)
+            if a > b:
+                a, b = b, a
+            y, m = int(a[:4]), int(a[5:7])
+            ey, em = int(b[:4]), int(b[5:7])
+            while (y, m) <= (ey, em):
+                out.add("%04d-%02d" % (y, m))
+                m += 1
+                if m > 12:
+                    y, m = y + 1, 1
+        elif re.match(r"^\d{4}$", part):
+            for m in range(1, 13):
+                out.add("%04d-%02d" % (int(part), m))
+        elif MONTH_KEY_RE.match(part):
+            out.add(part)
+        else:
+            raise ValueError("无效年月: %s（示例 2026-08 或 2026-08~2026-10）" % part)
+    return sorted(out) or None
+
+
+def normalize_months(months):
+    """规整月份列表 → 升序去重列表；空返回 None；格式错误抛 ValueError。"""
+    if not months:
+        return None
+    out = set()
+    for m in months:
+        s = str(m).strip()
+        if not MONTH_KEY_RE.match(s):
+            raise ValueError("无效年月: %s（示例 2026-08）" % m)
+        out.add(s)
+    return sorted(out) or None
+
+
+def month_bounds(months):
+    """['YYYY-MM', ...] → [(start_ts, end_ts), ...]（本机时区，左闭右开）。"""
+    pairs = []
+    for m in normalize_months(months) or []:
+        y, mo = int(m[:4]), int(m[5:7])
+        s = datetime.datetime(y, mo, 1)
+        e = datetime.datetime(y + (1 if mo == 12 else 0), 1 if mo == 12 else mo + 1, 1)
+        pairs.append((int(s.timestamp()), int(e.timestamp())))
+    return pairs
+
+
+def month_filter_label(months):
+    """月列表 → 展示文案：单个 '2026-08'；连续 '2026-08 ~ 2026-10'；不连续 '2026-08 ~ 2026-10（共 N 个月）'。"""
+    ms = normalize_months(months)
+    if not ms:
+        return ""
+    if len(ms) == 1:
+        return ms[0]
+    cont = True
+    for prev, cur in zip(ms, ms[1:]):
+        py, pm = int(prev[:4]), int(prev[5:7])
+        ny, nm = int(cur[:4]), int(cur[5:7])
+        if (ny, nm) != ((py + 1, 1) if pm == 12 else (py, pm + 1)):
+            cont = False
+            break
+    if cont:
+        return "%s ~ %s" % (ms[0], ms[-1])
+    return "%s ~ %s（共 %d 个月）" % (ms[0], ms[-1], len(ms))
+
+
+def export_one(conv, out_dir, ctx, export_date, months=None):
     """导出一个会话（idx, name, cid）到 out_dir/<idx>_<name>/。
 
-    返回 (record, media_entries, written_bytes)；若该会话在所有分片都没有消息表则返回 None。
+    months：只导出给定 'YYYY-MM' 列表内的消息（None/空 = 全部）。
+    返回 (record, media_entries, written_bytes)；若该会话在所有分片都没有消息表则返回 None；
+    若指定了 months 但该会话在所选年月内没有消息则返回 NO_MESSAGES_IN_RANGE。
     """
     idx, conv_name, cid = conv
     out_dir = Path(out_dir)
@@ -1400,12 +1496,6 @@ def export_one(conv, out_dir, ctx, export_date):
         return None
     attach_dir = MSG_DIR / "attach" / h
     sdir = out_dir / conv_dir_name(idx, conv_name)
-    (sdir / "media" / "images").mkdir(parents=True, exist_ok=True)
-    (sdir / "media" / "images_raw").mkdir(parents=True, exist_ok=True)
-    (sdir / "media" / "files").mkdir(parents=True, exist_ok=True)
-    (sdir / "media" / "files_web").mkdir(parents=True, exist_ok=True)
-    (sdir / "media" / "videos").mkdir(parents=True, exist_ok=True)
-    (sdir / "media" / "emoji").mkdir(parents=True, exist_ok=True)
 
     # image index for this conversation: base md5 -> {kind: path}
     img_index = {}
@@ -1435,6 +1525,20 @@ def export_one(conv, out_dir, ctx, export_date):
                     continue
                 seen_sid.add(sid)
             rows.append(tuple(r) + (name2id,))
+    source_rows_n = len(rows)
+    months = normalize_months(months)
+    if months:
+        bounds = month_bounds(months)
+        rows = [r for r in rows
+                if any(a <= int(r[3] or 0) < b for a, b in bounds)]
+        if not rows:
+            return NO_MESSAGES_IN_RANGE
+    (sdir / "media" / "images").mkdir(parents=True, exist_ok=True)
+    (sdir / "media" / "images_raw").mkdir(parents=True, exist_ok=True)
+    (sdir / "media" / "files").mkdir(parents=True, exist_ok=True)
+    (sdir / "media" / "files_web").mkdir(parents=True, exist_ok=True)
+    (sdir / "media" / "videos").mkdir(parents=True, exist_ok=True)
+    (sdir / "media" / "emoji").mkdir(parents=True, exist_ok=True)
     rows.sort(key=lambda r: (int(r[3] or 0), int(r[0] or 0), str(r[1] or "")))
     # server_id -> seq：供引用块（refermsg.svrid）点击跳转到被引用的原消息
     svr2seq = {}
@@ -2207,6 +2311,9 @@ def export_one(conv, out_dir, ctx, export_date):
                    stat.get("links", 0), stat.get("link_thumbs", 0),
                    stat.get("location", 0), stat.get("miniprogram", 0),
                    stat["file"], export_date))
+    if months:
+        subtitle += " · 备份年月 %s（原会话 %d 条，筛出 %d 条）" % (
+            month_filter_label(months), source_rows_n, len(messages))
     page = html_page(conv_name, subtitle, "\n".join(html_parts))
     (sdir / "chat.html").write_text(page, encoding="utf-8")
     (sdir / "media" / "files_web" / "_files_index.tsv").write_text(
@@ -2224,6 +2331,12 @@ def export_one(conv, out_dir, ctx, export_date):
         "stats": stat,
         "messages": messages,
     }
+    if months:
+        payload["month_filter"] = {
+            "months": months,
+            "label": month_filter_label(months),
+            "source_messages": source_rows_n,
+        }
     (sdir / "messages.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
     # sidecar：本会话的媒体来源条目（续跑时不必重导也能重建 manifest）
@@ -2237,6 +2350,9 @@ def export_one(conv, out_dir, ctx, export_date):
         "stat": stat, "gaps": gaps,
         "exported_at": datetime.datetime.now().isoformat(timespec="seconds"),
     }
+    if months:
+        record["month_filter"] = months
+        record["source_messages"] = source_rows_n
     return record, media_entries, total_written
 
 
@@ -2308,18 +2424,22 @@ def build_gaps_md(sessions, export_date):
 
 def write_archives(out_dir, sessions, media_entries, export_date, log=_noop):
     out_dir = Path(out_dir)
+    mf_labels = sorted({month_filter_label(s.get("month_filter")) for s in sessions if s.get("month_filter")})
     # ---- index.html ----
     cards = []
     for s in sessions:
         st = s["stat"]
         thumb_txt = ("（仅缩略图 %d）" % st["images_thumb_only"]) if st.get("images_thumb_only") else ""
+        mf = month_filter_label(s.get("month_filter"))
+        mftxt = (" · 备份年月 %s（原会话 %s 条，筛出 %d 条）" % (
+            mf, s.get("source_messages", "?"), s["messages"])) if mf else ""
         cards.append(
             '<a class="card" href="%s/chat.html"><div class="nm">%s</div>'
-            '<div class="meta">%s · %d 条消息 · %s ~ %s</div>'
+            '<div class="meta">%s · %d 条消息 · %s ~ %s%s</div>'
             '<div class="meta">图片 %d（可预览 %d%s）· 语音 %d（可播放 %d，缺原件 %d）· 视频 %d（可看 %d）· 表情 %d（可看 %d）· 文件 %d（原件 %d）</div>'
             '<div class="meta">messages.json · media/ · manifest.sha256</div></a>' % (
                 esc(s["dir"]), esc(s["name"]), s["kind"], s["messages"],
-                esc(s["first"]), esc(s["last"]),
+                esc(s["first"]), esc(s["last"]), esc(mftxt),
                 st["image"], st["images_decoded"], thumb_txt,
                 st["voice"], st["voices_exported"], st["voices_missing"],
                 st["video"], st.get("videos_exported", 0),
@@ -2340,13 +2460,15 @@ h1{font-size:20px;margin:0 0 6px}
 .note{margin-top:22px;font-size:12.5px;color:#777;line-height:1.8}
 </style></head><body><div class="wrap">
 <h1>微信会话归档 · %s</h1>
-<div class="sub">账号 %s · 共 %d 个会话 · 只读导出，原微信数据未改动</div>
+<div class="sub">账号 %s · 共 %d 个会话%s · 只读导出，原微信数据未改动</div>
 %s
 <div class="note">
 每个会话目录：<b>chat.html</b>（可浏览、可搜索，图片可点开放大，语音可直接播放）· <b>messages.json</b>（全量结构化消息，含 local_id / server_id / 原始消息体 raw）· <b>media/</b>（images/ 解密图、images_raw/ 加密原图、voice/ 语音 wav+silk、files/ 文件原件（中文原名）、files_web/ 页面下载用的 ASCII 硬链接别名）· <b>manifest.json</b> + <b>manifest.sha256</b>（文件校验与来源）。<br>
 校验：<code>cd %s && shasum -a 256 -c manifest.sha256</code>
 </div></div></body></html>""" % (
-        export_date, export_date, ACCOUNT, len(sessions), "\n".join(cards), esc(out_dir.name))
+        export_date, export_date, ACCOUNT, len(sessions),
+        (" · 按备份年月筛选：" + "、".join(mf_labels)) if mf_labels else "",
+        "\n".join(cards), esc(out_dir.name))
     (out_dir / "index.html").write_text(index_page, encoding="utf-8")
 
     # ---- README.md ----
@@ -2368,10 +2490,15 @@ h1{font-size:20px;margin:0 0 6px}
               "- `media/files/`：聊天中发送的原始文件（保留中文原名）。",
               "- `media/files_web/`：原件的 ASCII 硬链接别名（页面下载用）；`_files_index.tsv` 记录映射。",
               "- `manifest.json` / `manifest.sha256`：导出文件哈希及来源路径。",
-              "", "## 会话清单", ""]
+              ]
+    if mf_labels:
+        readme.append("- 备份年月筛选：%s；仅导出所选年月内的消息，`messages.json` 的 `month_filter` 记录筛选条件与原会话总条数。" % "、".join(mf_labels))
+    readme += ["", "## 会话清单", ""]
     for s in sessions:
-        readme.append("- %s / %s：%d 条消息（%s ~ %s）" % (
-            s["dir"], s["name"], s["messages"], s["first"], s["last"]))
+        mf = month_filter_label(s.get("month_filter"))
+        readme.append("- %s / %s：%d 条消息（%s ~ %s）%s" % (
+            s["dir"], s["name"], s["messages"], s["first"], s["last"],
+            ("（仅备份年月 %s）" % mf) if mf else ""))
     readme += ["", "## 校验", "", "```", "cd %s && shasum -a 256 -c manifest.sha256" % out_dir.name, "```", ""]
     (out_dir / "README.md").write_text("\n".join(readme), encoding="utf-8")
 
@@ -2421,6 +2548,9 @@ h1{font-size:20px;margin:0 0 6px}
             "miniprogram: 小程序卡片（appmsg type=33）解析 title/sourcedisplayname/weappinfo（appid/version/pagepath/weappiconurl）/appattach 封面信息，页面渲染为可点击卡片（标题 + 离线示意封面 + 小程序标记 + 来源）；优先以 pagepath 内嵌 H5 链接（web_url）在浏览器打开，否则用微信明文 URL Scheme（scheme，weixin://dl/business/?appid=...&path=...&query=...）打开小程序；messages.json 的 miniprogram 字段保存解析结果",
         ],
     }
+    if mf_labels:
+        mj["notes"].append(
+            "month_filter: 按备份年月筛选导出（%s）；仅保留 create_time 落在所选年月（本机时区）内的消息，seq 按筛选后重新编号，messages.json 的 month_filter 记录所选月份与原会话总条数" % "、".join(mf_labels))
     (out_dir / "manifest.json").write_text(
         json.dumps(mj, ensure_ascii=False, indent=1), encoding="utf-8")
     return len(all_files)
@@ -2434,15 +2564,18 @@ def _atomic_json(path, obj):
     os.replace(str(tmp), str(path))
 
 
-def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancelled=None):
+def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancelled=None, months=None):
     """导出若干会话 [(idx, name, cid)] 到 out_dir。
 
-    resume=True：已有 state.json 的会话若目录完整则跳过，只补新会话/失败会话；
+    months：只导出给定 'YYYY-MM' 列表内的消息（None/空 = 全部）；所选年月无消息的会话跳过。
+    resume=True：已有 state.json 的会话若目录完整且年月条件一致则跳过，只补新会话/失败会话；
+                 若年月条件与上次不同，则清掉该会话旧目录后按当前条件重导；
     resume=False：清空 out_dir 后全新导出。
     progress(evt)：事件回调（见各 progress({...}) 调用）。
     cancelled()：返回 True 时当前会话结束后停止。
     """
     out_dir = Path(out_dir)
+    months = normalize_months(months)
     if out_dir.exists() and not resume:
         for sub in out_dir.iterdir():
             if sub.is_dir():
@@ -2453,7 +2586,7 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
     export_date = datetime.date.today().isoformat()
     state_path = out_dir / "state.json"
     state = {"schema": "wechat-archive.state.v1", "out_dir": str(out_dir),
-             "sessions": {}, "failed": {}}
+             "sessions": {}, "failed": {}, "month_filter": months}
     if resume and state_path.exists():
         try:
             old = json.loads(state_path.read_text(encoding="utf-8"))
@@ -2496,6 +2629,7 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
         ctx.video_idx = load_video_index()
         ctx.emoji_idx = load_emoji_index()
 
+        skipped_no_msg = []
         for i, conv in enumerate(convs):
             idx, conv_name, cid = conv
             dname = conv_dir_name(idx, conv_name)
@@ -2505,16 +2639,25 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
                 break
             rec = state["sessions"].get(dname)
             if (resume and rec and rec.get("cid") == cid
+                    and rec.get("month_filter") == months
                     and (out_dir / dname / "messages.json").exists()
                     and (out_dir / dname / "chat.html").exists()):
                 log("跳过（已导出）%s %s" % (idx, conv_name))
                 progress({"type": "session", "event": "skip", "idx": idx, "name": conv_name,
                           "done": i + 1, "total": total})
                 continue
+            if (resume and rec is not None and rec.get("cid") == cid
+                    and (out_dir / dname).exists()):
+                # 同目录已有该会话的旧归档，但备份年月条件不同 → 清掉旧目录后按当前条件重导
+                log("重导（备份年月已变更：%s → %s）%s %s" % (
+                    month_filter_label(rec.get("month_filter")) or "全部",
+                    month_filter_label(months) or "全部", idx, conv_name))
+                shutil.rmtree(out_dir / dname, ignore_errors=True)
+                state["sessions"].pop(dname, None)
             progress({"type": "session", "event": "start", "idx": idx, "name": conv_name,
                       "done": i, "total": total})
             try:
-                res = export_one(conv, out_dir, ctx, export_date)
+                res = export_one(conv, out_dir, ctx, export_date, months=months)
             except Exception as e:  # 单会话失败不拖垮整批
                 import traceback
                 log("失败 %s %s: %s" % (idx, conv_name, e))
@@ -2529,6 +2672,14 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
                 log("跳过（无消息表）%s %s" % (idx, conv_name))
                 progress({"type": "session", "event": "skip", "idx": idx, "name": conv_name,
                           "done": i + 1, "total": total})
+                continue
+            if res is NO_MESSAGES_IN_RANGE:
+                skipped_no_msg.append({"idx": idx, "name": conv_name})
+                state["failed"].pop(dname, None)
+                state["sessions"].pop(dname, None)
+                log("跳过（所选年月无消息）%s %s" % (idx, conv_name))
+                progress({"type": "session", "event": "skip", "idx": idx, "name": conv_name,
+                          "reason": "所选年月无消息", "done": i + 1, "total": total})
                 continue
             record, media_entries, written = res
             state["sessions"][dname] = record
@@ -2569,6 +2720,8 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
             "finished_at": state["updated_at"],
             "requested": total,
             "exported": len(sessions),
+            "month_filter": months,
+            "skipped_no_messages": len(skipped_no_msg),
             "files": n_files,
             "written_bytes": written_total,
             "gaps_totals": {
@@ -2588,6 +2741,10 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
             "out_dir": str(out_dir),
             "sessions": len(sessions),
             "requested": total,
+            "month_filter": months,
+            "month_filter_label": month_filter_label(months) if months else "",
+            "skipped_no_messages": len(skipped_no_msg),
+            "skipped": skipped_no_msg,
             "files": n_files,
             "written_bytes": written_total,
             "failed": state["failed"],
