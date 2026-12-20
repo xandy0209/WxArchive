@@ -54,7 +54,7 @@ KIND_BY_TYPE = {
     48: "location", 49: "appmsg", 50: "voip", 10000: "system",
 }
 APPMSG_SUB = {6: "file", 5: "link", 19: "forward", 57: "quote",
-              2000: "transfer", 2001: "redpacket"}
+              33: "miniprogram", 2000: "transfer", 2001: "redpacket"}
 
 # WorkBuddy 预览服务只放行这些扩展名（其余 404），页面内下载资源一律走
 # “白名单扩展名 ASCII 硬链接别名 + fetch→Blob 保存”。本地 HTTP 服务下同样可用。
@@ -784,6 +784,109 @@ def parse_link(body=None):
             "source_username": su, "thumb_md5": tmd5}
 
 
+def parse_miniprogram(body=None):
+    """解析 appmsg type=33（微信小程序分享卡片）。
+
+    XML 字段：<title> 卡片标题、<sourcedisplayname> 小程序名称、
+    <weappinfo> 内 username/appid/version/pagepath/weappiconurl/weapppagethumbrawurl/shareId、
+    <appattach> 内 cdnthumbmd5/cdnthumblength/cdnthumbwidth/cdnthumbheight、<md5>、<url>。
+    注：分享卡片的 <url> 通常为 mp.weixin.qq.com/mp/waerrpage 占位链接（已失效），
+    页面不提供跳转，仅保留可溯源元数据。返回 dict 或 None。
+    """
+    src = body or ""
+    if not re.search(r"<type>\s*33\s*</type>", src):
+        return None
+    am = re.search(r"<appmsg[\s>].*?</appmsg>", src, re.S)
+    seg = am.group(0) if am else src
+
+    def gt(tag, _s=seg):
+        for mm in re.finditer(r"<%s(?:\s[^>]*)?>(.*?)</%s>" % (tag, tag), _s, re.S):
+            v = (mm.group(1) or "").strip()
+            if v.startswith("<![CDATA[") and v.endswith("]]>"):
+                v = v[9:-3].strip()
+            if v:
+                return _html.unescape(v).strip()
+        return ""
+
+    wi_m = re.search(r"<weappinfo[\s>].*?</weappinfo>", seg, re.S)
+    wseg = wi_m.group(0) if wi_m else seg
+    title = gt("title")
+    source = gt("sourcedisplayname")
+    wx_username = gt("username", wseg)
+    appid = gt("appid", wseg)
+    url = gt("url")
+    if not appid and url:
+        mu = re.search(r"[?&#]appid=([A-Za-z0-9_]+)", url)
+        if mu:
+            appid = mu.group(1)
+    if "waerrpage" in url:
+        url = ""
+    pagepath = gt("pagepath", wseg) or gt("publisherId", seg)
+    if not pagepath:
+        pp = gt("publisherId", seg)
+        if pp and appid and pp.startswith("wxapp_" + appid):
+            pagepath = pp[len("wxapp_" + appid):]
+    if not source and wx_username:
+        source = wx_username[:-4] if wx_username.endswith("@app") else wx_username
+    if not title:
+        title = gt("des") or "小程序"
+    try:
+        tw = int(gt("cdnthumbwidth") or 0)
+    except Exception:
+        tw = 0
+    try:
+        th = int(gt("cdnthumbheight") or 0)
+    except Exception:
+        th = 0
+    mp = {
+        "title": title,
+        "source": source,
+        "username": wx_username,
+        "appid": appid,
+        "version": gt("version", wseg),
+        "pagepath": pagepath,
+        "icon_url": gt("weappiconurl", wseg),
+        "cover_url": gt("weapppagethumbrawurl", wseg),
+        "thumb_md5": (gt("md5") or gt("cdnthumbmd5")).lower(),
+        "thumb_width": tw,
+        "thumb_height": th,
+        "share_id": gt("shareId", wseg),
+        "url": url,
+    }
+    return {k: v for k, v in mp.items() if v not in ("", 0, None)}
+
+
+MP_GLYPH_SVG = (
+    '<svg class="mp-glyph" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    '<path d="M16 16c-2.3-3.5-4.8-5.2-7.5-5.2A5.4 5.4 0 0 0 3.1 16a5.4 5.4 0 0 0 5.4 5.2'
+    'c2.7 0 5.2-1.7 7.5-5.2zm0 0c2.3 3.5 4.8 5.2 7.5 5.2a5.4 5.4 0 0 0 5.4-5.2 5.4 5.4 0 0 0'
+    '-5.4-5.2c-2.7 0-5.2 1.7-7.5 5.2z" fill="none" stroke="#07c160" stroke-width="2.4" '
+    'stroke-linejoin="round"/></svg>'
+)
+
+
+def render_miniprogram_bubble(mp):
+    """小程序分享卡渲染：标题 + 示意封面（卡片封面图仅存于微信客户端）+ 底部来源与「小程序」标记。"""
+    title = mp.get("title") or "小程序"
+    source = mp.get("source") or ""
+    meta = []
+    if mp.get("appid"):
+        meta.append("appid " + mp["appid"])
+    if mp.get("version"):
+        meta.append("版本 " + str(mp["version"]))
+    tip = "小程序" + ((" · " + source) if source else "")
+    if meta:
+        tip += " · " + " · ".join(meta)
+    tip += "（离线归档：封面图仅存于微信客户端，此处为示意封面）"
+    cover = '<div class="mp-cover"><span class="mp-tile">%s</span></div>' % MP_GLYPH_SVG
+    foot = ('<div class="mp-foot"><span class="mp-ico">%s</span>'
+            '<span class="mp-src">%s</span><span class="mp-label">小程序</span></div>'
+            % (MP_GLYPH_SVG, esc(source or "小程序")))
+    return ('<div class="bubble mp" title="%s">'
+            '<div class="mp-title">%s</div>%s%s</div>'
+            % (esc(tip), esc(title), cover, foot))
+
+
 LOC_FIELDS = (
     ("poiname", "poiname"), ("label", "label"), ("x", "lat"), ("y", "lng"),
     ("scale", "scale"), ("poiid", "poiid"),
@@ -1058,6 +1161,17 @@ main{max-width:920px;margin:0 auto;padding:16px 14px 60px}
 .m .bubble.loc .loc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 11px 7px;border-top:1px solid rgba(0,0,0,.06);font-size:11px;color:#9a9a9a}
 .m .bubble.loc .loc-open{color:#576b95;text-decoration:none;white-space:nowrap}
 .m .bubble.loc .loc-open:hover{text-decoration:underline}
+.m .bubble.mp,.m.self .bubble.mp{padding:0;background:#fff;width:282px;max-width:100%%;overflow:hidden}
+.m .bubble.mp .mp-title{padding:10px 12px 8px;font-weight:600;font-size:14px;line-height:1.45;color:#191919;word-break:break-word}
+.m .bubble.mp .mp-cover{height:112px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#e9f8ef 0%%,#eef5fb 52%%,#e8f3f7 100%%);position:relative;overflow:hidden}
+.m .bubble.mp .mp-cover::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(7,193,96,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(7,193,96,.055) 1px,transparent 1px);background-size:16px 16px}
+.m .bubble.mp .mp-tile{position:relative;width:44px;height:44px;border-radius:12px;background:rgba(255,255,255,.94);box-shadow:0 2px 8px rgba(7,120,70,.12);display:flex;align-items:center;justify-content:center}
+.m .bubble.mp .mp-tile .mp-glyph{width:26px;height:26px;display:block}
+.m .bubble.mp .mp-foot{display:flex;align-items:center;gap:6px;padding:7px 12px 8px;border-top:1px solid rgba(0,0,0,.06)}
+.m .bubble.mp .mp-ico{width:15px;height:15px;flex:none;display:inline-flex;align-items:center;justify-content:center;background:#eef9f2;border-radius:4px}
+.m .bubble.mp .mp-ico .mp-glyph{width:12px;height:12px;display:block}
+.m .bubble.mp .mp-src{flex:1;min-width:0;font-size:11.5px;color:#7d7d7d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m .bubble.mp .mp-label{flex:none;font-size:10.5px;color:#9a9a9a;letter-spacing:.5px}
 .mcap{font-size:11px;color:#999;padding:2px 4px 0}
 .m .bubble.voice{display:flex;align-items:center;gap:8px;padding:6px 10px;flex-wrap:wrap}
 .m .bubble.voice audio{height:34px;max-width:250px;display:block}
@@ -1213,7 +1327,8 @@ def new_stat():
             "videos_exported": 0, "videos_incomplete": 0, "videos_thumb_only": 0,
             "videos_missing": 0, "emojis_exported": 0, "emojis_missing": 0,
             "forwards": 0, "text_emojis": 0,
-            "links": 0, "link_thumbs": 0, "forward_images": 0, "location": 0}
+            "links": 0, "link_thumbs": 0, "forward_images": 0, "location": 0,
+            "miniprogram": 0}
 
 
 def export_one(conv, out_dir, ctx, export_date):
@@ -1436,6 +1551,7 @@ def export_one(conv, out_dir, ctx, export_date):
         forward = None
         link = None
         location = None
+        miniprogram = None
 
         kind = KIND_BY_TYPE.get(typ, "other")
         subtype = ""
@@ -1759,6 +1875,13 @@ def export_one(conv, out_dir, ctx, export_date):
                     display = "[链接] %s%s" % (
                         link.get("title") or "",
                         (" · " + link["source"]) if link.get("source") else "")
+            if sub == 33 and not quote:
+                miniprogram = parse_miniprogram(body)
+                if miniprogram:
+                    stat["miniprogram"] += 1
+                    display = "[小程序 %s: %s]" % (
+                        miniprogram.get("source") or "小程序",
+                        miniprogram.get("title") or "小程序")
             if sub == 6:
                 stat["file"] += 1
                 kind = "file"
@@ -1843,6 +1966,8 @@ def export_one(conv, out_dir, ctx, export_date):
             msg["link"] = link
         if location:
             msg["location"] = location
+        if miniprogram:
+            msg["miniprogram"] = miniprogram
         if raw and raw != display:
             msg["raw"] = raw
         messages.append(msg)
@@ -1925,6 +2050,8 @@ def export_one(conv, out_dir, ctx, export_date):
                       % (esc(media["poster"]), esc(media["poster"])))
         elif location and kind == "location":
             bubble = render_location_bubble(location)
+        elif miniprogram:
+            bubble = render_miniprogram_bubble(miniprogram)
         elif link:
             lurl = link.get("url") or ""
             safe_url = lurl if LINK_URL_RE.match(lurl) else ""
@@ -2015,14 +2142,15 @@ def export_one(conv, out_dir, ctx, export_date):
             html_parts[-1] = html_parts[-1].replace("</div><div class=\"bubble", rawbtn + "</div><div class=\"bubble", 1)
 
     kind_label = "群聊" if cid.endswith("@chatroom") else "单聊"
-    subtitle = ("%s · %d 条消息 · %s ~ %s · 图片 %d（可看 %d）· 语音 %d（可听 %d）· 视频 %d（可看 %d）· 表情 %d（可看 %d）· 文本表情 %d 处 · 合并转发 %d（内层图片 %d）· 链接 %d（缩略图 %d）· 位置 %d · 文件 %d · 导出 %s"
+    subtitle = ("%s · %d 条消息 · %s ~ %s · 图片 %d（可看 %d）· 语音 %d（可听 %d）· 视频 %d（可看 %d）· 表情 %d（可看 %d）· 文本表情 %d 处 · 合并转发 %d（内层图片 %d）· 链接 %d（缩略图 %d）· 位置 %d · 小程序 %d · 文件 %d · 导出 %s"
                 % (kind_label, len(messages), ts_str(first_ts), ts_str(last_ts),
                    stat["image"], stat["images_decoded"], stat["voice"],
                    stat["voices_exported"], stat["video"], stat["videos_exported"],
                    stat["emoji"], stat["emojis_exported"], stat.get("text_emojis", 0),
                    stat.get("forwards", 0), stat.get("forward_images", 0),
                    stat.get("links", 0), stat.get("link_thumbs", 0),
-                   stat.get("location", 0), stat["file"], export_date))
+                   stat.get("location", 0), stat.get("miniprogram", 0),
+                   stat["file"], export_date))
     page = html_page(conv_name, subtitle, "\n".join(html_parts))
     (sdir / "chat.html").write_text(page, encoding="utf-8")
     (sdir / "media" / "files_web" / "_files_index.tsv").write_text(
@@ -2180,6 +2308,7 @@ h1{font-size:20px;margin:0 0 6px}
               "- 合并转发（appmsg type=19）：解析 `recorditem` 内层记录为本页可展开卡片（发送人/时间/内容/图片），`messages.json` 的 `forward` 字段保存解析结果；内层图片从 `msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>[_t]`（V2 加密）解密到 `media/forward/fwd_<seq>_<项序号>.jpg`（原图）与 `*_t.jpg`（缩略图），页面直接显示缩略图、点击看原图；本机无缓存时仍显示 `[图片]` 摘要。内层语音/视频原件不在本机，仅展示摘要。",
               "- 链接/分享卡片（appmsg type=5）：解析 title/des/url/sourcedisplayname，页面渲染为卡片（标题、摘要、来源、缩略图，点击新标签打开链接）；缩略图取 `cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg` 复制到 `media/links/link_<seq>_<md5前8>.jpg`；`messages.json` 的 `link` 字段保存解析结果。",
               "- 位置消息（type=48）：解析 `<location x y label poiname poiCategoryTips poiBusinessHour poiPhone poiPriceTips .../>`，页面渲染为位置卡片（地点名、地址、分类/营业时间/电话/人均等标签、离线示意图、坐标及「地图 ↗」外链）；`messages.json` 的 `location` 字段保存解析结果（x=纬度 lat、y=经度 lng）。",
+              "- 小程序卡片（appmsg type=33）：解析 title/sourcedisplayname/weappinfo（appid、version、pagepath、weappiconurl）/appattach（封面 md5、尺寸）/shareId，页面渲染为微信风格小程序卡片（标题、示意封面、「小程序」标记与来源名，离线可用；卡片封面缩略图仅存于微信客户端，不随归档导出）；`messages.json` 的 `miniprogram` 字段保存解析结果（waerrpage 占位链接不入库，原文见 raw）。",
               "- `media/files/`：聊天中发送的原始文件（保留中文原名）。",
               "- `media/files_web/`：原件的 ASCII 硬链接别名（页面下载用）；`_files_index.tsv` 记录映射。",
               "- `manifest.json` / `manifest.sha256`：导出文件哈希及来源路径。",
@@ -2233,6 +2362,7 @@ h1{font-size:20px;margin:0 0 6px}
             "forward: 合并转发（appmsg type=19）解析 recorditem 内层 XML：datalist/dataitem 的 datatype 1文本 2图片 3语音 4视频 5链接 6位置 8文件，页面渲染为可展开卡片；内层图片解密自 msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>（原图）与 <项序号>_t（缩略图）（V2 加密，解密后大小 = 声明 datasize/thumbsize），按文件序号⊆图片项下标且同月/尺寸匹配确定归属；内层语音/视频原件不在本机、仅展示摘要；messages.json 的 forward 字段保存解析结果（图片项含 image.thumb/image.full）",
             "link: 链接/分享卡片（appmsg type=5）解析 title/des/url/sourcedisplayname 渲染为卡片；缩略图取 cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg（明文 JPEG）复制到 media/links/；messages.json 的 link 字段保存解析结果",
             "location: 位置消息（type=48）解析 <location .../> 渲染为卡片（poiname/label/poiCategoryTips/poiBusinessHour/poiPhone/poiPriceTips 等），页面离线示意图 + 坐标 + 地图外链；messages.json 的 location 字段保存解析结果（x=纬度 lat、y=经度 lng）",
+            "miniprogram: 小程序卡片（appmsg type=33）解析 title/sourcedisplayname/weappinfo（appid/version/pagepath/weappiconurl）/appattach 封面信息，页面渲染为卡片（标题 + 离线示意封面 + 小程序标记 + 来源）；messages.json 的 miniprogram 字段保存解析结果",
         ],
     }
     (out_dir / "manifest.json").write_text(
