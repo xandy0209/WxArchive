@@ -184,7 +184,12 @@ def main(argv=None):
     args = p.parse_args(argv)
     if not getattr(args, "func", None):
         if runtime.FROZEN and argv is None:
-            # 双击 .app 启动（无子命令）→ 直接进桌面窗口
+            exe_stem = Path(sys.executable).stem.lower()
+            if "cli" in exe_stem:
+                # 命令行版 exe 不带参数运行 → 打印帮助
+                p.print_help()
+                return 0
+            # 双击桌面 App（无子命令）→ 直接进桌面窗口
             return cmd_app(args)
         p.print_help()
         return 0

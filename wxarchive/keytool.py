@@ -1,6 +1,7 @@
 """获取/更新微信数据库密钥（内嵌 keyrun.py 的 libproc 补丁 + chatlog_keeper extract-key）。
 
 源码模式与打包后的 App 通用：打包后自带预编译 helper，无需本机 Xcode/命令行工具。
+Windows 下不加载 libproc 补丁，直接交由 chatlog_keeper 的 Windows 取钥流程（被动内存扫描 / PowerShell 调试器）。
 """
 import contextlib
 import ctypes
@@ -11,22 +12,29 @@ import sys
 
 from . import runtime
 
-libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-libproc.proc_listallpids.restype = ctypes.c_int
-libproc.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
-libproc.proc_pidpath.restype = ctypes.c_int
-libproc.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
-libproc.proc_pidinfo.restype = ctypes.c_int
-libproc.proc_pidinfo.argtypes = [
-    ctypes.c_int,
-    ctypes.c_int,
-    ctypes.c_uint64,
-    ctypes.c_void_p,
-    ctypes.c_int,
-]
+IS_DARWIN = sys.platform == "darwin"
+
+if IS_DARWIN:
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    libproc.proc_listallpids.restype = ctypes.c_int
+    libproc.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    libproc.proc_pidpath.restype = ctypes.c_int
+    libproc.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    libproc.proc_pidinfo.restype = ctypes.c_int
+    libproc.proc_pidinfo.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint64,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+else:
+    libproc = None
 
 
 def _list_pids():
+    if libproc is None:
+        return []
     n = libproc.proc_listallpids(None, 0)
     if n <= 0:
         return []
@@ -38,6 +46,8 @@ def _list_pids():
 
 
 def _pid_path(pid):
+    if libproc is None:
+        return None
     buf = ctypes.create_string_buffer(4096)
     r = libproc.proc_pidpath(pid, buf, 4096)
     if r <= 0:
@@ -243,6 +253,8 @@ def _install_prereqs():
 
 def _apply_patches():
     _install_prereqs()
+    if not IS_DARWIN:
+        return
     import chatlog_keeper.core._macos as m
     import chatlog_keeper.macos_debug_app as d
 

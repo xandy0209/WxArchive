@@ -1,5 +1,7 @@
-"""桌面版入口：本地 HTTP 服务 + pywebview 原生窗口（打包后的 .app 双击即用）。"""
+"""桌面版入口：本地 HTTP 服务 + pywebview 原生窗口（打包后的 .app / .exe 双击即用）。"""
+import sys
 import threading
+import time
 import traceback
 import webbrowser
 from pathlib import Path
@@ -74,6 +76,11 @@ class DesktopApi:
 def _alert(msg):
     """无终端时用系统弹窗提示启动错误。"""
     try:
+        if runtime.IS_WIN:
+            import ctypes
+            text = str(msg)[:800]
+            ctypes.windll.user32.MessageBoxW(0, text, APP_TITLE, 0x10)
+            return
         import subprocess
         safe = str(msg).replace("\\", " ").replace('"', "'")[:400]
         subprocess.run(
@@ -86,30 +93,49 @@ def _alert(msg):
 
 def run():
     """启动本地服务 + 原生窗口（须在主线程调用，阻塞直到窗口关闭）。"""
-    runtime.log_line("desktop start frozen=%s account=%s user_dir=%s" % (
-        runtime.FROZEN, runtime.ACCOUNT, runtime.USER_DIR))
+    runtime.log_line("desktop start frozen=%s platform=%s account=%s user_dir=%s wx_root=%s" % (
+        runtime.FROZEN, sys.platform, runtime.ACCOUNT, runtime.USER_DIR, runtime.WX_ROOT))
     cfg = cfgmod.load_config()
     httpd, port = webmod.make_server(cfg.get("port") or 8765)
     base_url = "http://127.0.0.1:%d/" % port
     t = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
     t.start()
     runtime.log_line("http server on %s" % base_url)
+    window_failed = False
     try:
-        import webview
-        api = DesktopApi(base_url)
-        win = webview.create_window(
-            APP_TITLE, base_url, js_api=api,
-            width=1200, height=800, min_size=(960, 640),
-            background_color="#f4f5f7")
-        api.window = win
-        webview.start()
+        try:
+            import webview
+            api = DesktopApi(base_url)
+            win = webview.create_window(
+                APP_TITLE, base_url, js_api=api,
+                width=1200, height=800, min_size=(960, 640),
+                background_color="#f4f5f7")
+            api.window = win
+            webview.start()
+        except Exception as e:
+            # 原生窗口不可用（如 Windows 缺少 WebView2 Runtime）时，用默认浏览器打开界面兜底
+            runtime.log_line("webview unavailable: %r" % (e,))
+            if not runtime.IS_WIN:
+                raise
+            window_failed = True
+            try:
+                webbrowser.open(base_url)
+            except Exception:
+                pass
+            _alert("原生窗口启动失败，已改用默认浏览器打开导出界面：\n%s\n\n%s" % (base_url, e))
+            # 保持本地服务运行，直到进程被结束
+            try:
+                while True:
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                pass
     finally:
         try:
             httpd.shutdown()
             httpd.server_close()
         except Exception:
             pass
-        runtime.log_line("desktop exit")
+        runtime.log_line("desktop exit fallback=%s" % window_failed)
     return 0
 
 

@@ -5,13 +5,13 @@
 <h1 align="center">WxArchive · 微信聊天记录导出</h1>
 
 <p align="center">
-  <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20arm64-111111">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.5-07C160">
+  <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Windows%20x64-111111">
+  <img alt="version" src="https://img.shields.io/badge/version-1.1.0-07C160">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB">
   <img alt="license" src="https://img.shields.io/badge/license-personal%20use%20only-6b7280">
 </p>
 
-在清理微信存储空间之前，把**你选中的群聊 / 单聊**完整导出到本机磁盘，生成**可浏览、可溯源、纯离线**的聊天记录归档。提供 macOS 桌面 App（Apple Silicon），同时保留命令行与本地 Web 界面。
+在清理微信存储空间之前，把**你选中的群聊 / 单聊**完整导出到本机磁盘，生成**可浏览、可溯源、纯离线**的聊天记录归档。提供 macOS 桌面 App（Apple Silicon）与 Windows 桌面版（x64，桌面窗口 + 命令行），同时保留命令行与本地 Web 界面。
 
 > 只读导出：只读取本机微信数据库快照与媒体缓存，**不修改微信原始数据、不删除任何记录**；软件**不提供任何联网上传 / 同步 / NAS 功能**。
 
@@ -33,13 +33,15 @@
   - 归档目录自带 `README.md` 说明数据来源与字段含义。
 - **省心**：断点续跑（再次导出自动跳过已导出会话，只补新增/失败项）、可随时取消、界面标记已导出会话；**分批 / 补导只更新本次涉及的会话，归档首页、README、缺口报告与校验清单始终汇总该输出目录内全部已导出会话**（结果区区分「已归档会话总数」与「本次完成数」）。
 - **两种形态**：
-  - **桌面 App**：`WxArchive.app`，原生窗口（pywebview），自带预编译辅助程序，无需 Python / Xcode；
-  - **CLI + 本地 Web**：`wxarchive.sh`，适合脚本化或排障，`--help` 查看全部子命令。
+  - **桌面 App**：macOS 为 `WxArchive.app`（原生窗口 pywebview，自带预编译辅助程序，无需 Python / Xcode）；Windows 为 `WxArchive-Windows\WxArchive.exe`（原生窗口 pywebview + WebView2，缺 WebView2 时自动降级默认浏览器）+ `WxArchiveCLI.exe`（控制台命令行）；
+  - **CLI + 本地 Web**：macOS 源码模式 `wxarchive.sh`，打包版 `WxArchive.exe` / `WxArchiveCLI.exe`，适合脚本化或排障，`--help` 查看全部子命令。
 - **本地优先**：全部处理在本机完成；不作任何网络请求、不上传数据。
 
-## 下载安装（macOS 桌面版）
+## 下载安装
 
-1. 在 [Releases](../../releases) 下载 `WxArchive-1.0.5-macOS-arm64.zip` 并解压；
+### macOS 桌面版（Apple Silicon）
+
+1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.0-macOS-arm64.zip` 并解压；
 2. 把 `WxArchive.app` 拖到「应用程序」；
 3. 本应用为本地 ad-hoc 签名、未经 Apple 公证。首次打开若提示「无法验证开发者 / 已损坏」：
    - 访达中右键 `WxArchive.app` → 打开 → 再点「打开」；或
@@ -48,16 +50,26 @@
 
 **运行环境**：macOS 11 及以上，Apple Silicon（arm64）；本机已安装并登录电脑版微信（4.x）。
 
+### Windows 桌面版（x64）
+
+1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.0-Windows-x64.zip` 并解压，得到 `WxArchive-Windows` 文件夹（请整体保留，不要只拷贝 exe）；
+2. 双击 `WxArchive.exe` 打开桌面窗口；脚本或排障用同目录的 `WxArchiveCLI.exe`（控制台版，子命令相同）；
+3. 程序未做数字签名，若 SmartScreen 提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」；
+4. 若系统缺少 WebView2 Runtime，程序会自动改用默认浏览器打开本地界面并弹窗提示地址。
+
+**运行环境**：Windows 10 / 11（64 位，x64）；本机已安装并登录电脑版微信（4.x）。Windows 版无需另外安装 ffmpeg / Python：wxgf 图片与表情用包内 ffmpeg 解码，SILK 语音用包内 pilk 解码。
+
 ### 使用步骤
 
 1. 打开 App，若顶部提示未找到密钥缓存，点右上角「获取密钥」；
-   - 需先从微信菜单**正常退出微信**（微信 → 退出，等待完全退出，不要强制退出），再点「获取密钥」；成功后按提示点「重新扫描」。
+   - macOS：需先从微信菜单**正常退出微信**（微信 → 退出，等待完全退出，不要强制退出），再点「获取密钥」；
+   - Windows：程序自动在本机尝试（先扫描运行中的微信内存，失败再用调试器方式启动微信读取，期间可能自动关闭并重新打开微信，需按微信窗口提示完成登录）；成功后按提示点「重新扫描」。
 2. 会话清单：点「重新扫描」获取清单；筛选 / 搜索 / 点击列头排序 / 勾选要导出的会话。
 3. 右侧「导出设置」选择输出目录（默认 `~/Documents/微信记录导出/当天日期`）；如需只备份某段时间，再选择「备份年月」的起始 / 结束年月（默认均为「不限」= 全部消息）。
 4. 点「开始导出」，在「进度」区查看当前会话、日志与结果；结果区可直接打开归档首页、缺口报告与说明文档。
 5. 把输出目录拷贝到你的移动硬盘或 NAS 即可离线保存（软件本身不做上传）。
 
-更详细的界面说明见 [`packaging/使用说明.txt`](packaging/使用说明.txt)。
+更详细的界面说明见 [`packaging/使用说明.txt`](packaging/使用说明.txt)（macOS）与 [`packaging/使用说明-win.txt`](packaging/使用说明-win.txt)（Windows，压缩包内为 `README.txt`）。
 
 ## 从源码运行
 
@@ -84,6 +96,8 @@ python3 -m venv venv
 | `app` | 启动桌面窗口（打包版双击默认行为） |
 | `keyrun ...` | 透传 chatlog-keeper 子命令（如 `keyrun extract-key --help`） |
 
+Windows 源码模式（建议 Python 3.11 x64，`pip install -r requirements-win.txt` 后可用 `python -m wxarchive ...`，参数与上面一致）。
+
 环境变量：`WXARCHIVE_HOME`（隔离配置/清单/日志/密钥目录）、`WXARCHIVE_WX_ROOT`（指定 `xwechat_files` 路径）、`WXARCHIVE_ACCOUNT`（指定账号目录名）。
 
 ### 自行打包桌面 App
@@ -95,6 +109,16 @@ python3 -m venv venv
 ```
 
 产物位于 `dist/WxArchive.app`。
+
+Windows（须在 Windows 上构建，或使用 GitHub Actions 工作流 `.github/workflows/build-windows.yml`；**必须 Python 3.11 x64**，因 pilk 0.2.4 仅提供 cp36–cp311 预编译 wheel）：
+
+```bat
+pip install -r requirements-win.txt
+python -m PyInstaller packaging/WxArchive-win.spec --noconfirm --clean --distpath dist/win --workpath build/win
+python packaging/make_win_zip.py --src dist/win/WxArchive --out-dir dist
+```
+
+产物位于 `dist/WxArchive-<版本>-Windows-x64.zip`（内含 `WxArchive.exe`、`WxArchiveCLI.exe`、`_internal\` 与 `README.txt`）。
 
 ## 归档目录结构
 
@@ -120,12 +144,13 @@ wxarchive/            主程序
   scan.py             会话清单扫描
   core.py             导出核心（媒体解密、页面生成、校验清单）
   web.py / webui.html 本地 Web 界面与接口
-  desktop.py          桌面窗口（pywebview）
+  desktop.py          桌面窗口（pywebview；Windows 缺 WebView2 时降级默认浏览器）
+  mediatools.py       跨平台媒体辅助（Windows：ffmpeg 解 wxgf/HEVC、pilk 解 SILK；macOS 兜底）
   keytool.py          获取 / 更新微信数据库密钥
   runtime.py          源码 / 打包双模式运行时（资源、配置、密钥路径）
   assets/wxemoji/     微信小黄脸表情素材
-packaging/            PyInstaller 配置、图标与预编译辅助程序
-tools/bin/            hevc2jpg / wxgfx2img / silk_decoder（音视频转换，Swift/C 源码在同目录）
+packaging/            PyInstaller 配置（macOS: WxArchive.spec；Windows: WxArchive-win.spec）、图标（.icns/.ico）、版本资源与打包脚本
+tools/bin/            hevc2jpg / wxgfx2img / silk_decoder（仅 macOS 打包使用；Windows 改用 ffmpeg + pilk）
 tools/chatlog-keeper/ 第三方微信数据库只读读取库（MIT，见其 LICENSE 与 DISCLAIMER）
 wxarchive.sh          CLI 启动脚本
 keyrun.py             chatlog-keeper 取密钥辅助入口
@@ -134,7 +159,7 @@ keyrun.py             chatlog-keeper 取密钥辅助入口
 ## 数据与隐私
 
 - 所有数据仅在本机处理；软件无任何联网、上传、遥测代码。
-- 打包版配置 / 清单 / 日志 / 密钥缓存位于 `~/Library/Application Support/WxArchive/`（目录权限 0700、密钥文件 0600）；源码模式使用项目内 `wxarchive_config.json` 与 `tools/chatlog-keeper/data/secrets/`。
+- 打包版配置 / 清单 / 日志 / 密钥缓存：macOS 位于 `~/Library/Application Support/WxArchive/`（目录权限 0700、密钥文件 0600）；Windows 位于 `%LOCALAPPDATA%\WxArchive\`（当前用户私有 ACL）。数据库密钥缓存：macOS `~/Library/Application Support/chatlog-keeper/secrets/`，Windows `%LOCALAPPDATA%\chatlog-keeper\data\secrets\wechat_accounts\`。源码模式使用项目内 `wxarchive_config.json` 与 `tools/chatlog-keeper/data/secrets/`。
 - 数据库密钥通过本机微信进程/缓存获取，仅保存在本机用户目录，**不会**写入安装包或上传。
 - 把 App 发给别人时只需发送 `WxArchive.app` 或分发包；不要把你自己的 `Application Support/WxArchive` 目录或导出的聊天记录一起发出去。
 
@@ -142,5 +167,7 @@ keyrun.py             chatlog-keeper 取密钥辅助入口
 
 - 本工具仅用于导出**你本人账号、存储在你本人设备上**的聊天记录，用于个人备份与归档。请遵守所在地区法律法规及《微信软件许可及服务协议》等条款；因使用产生的后果由使用者自行承担。导出的内容仅供参考，不保证完整性与准确性，不可用于法律取证。
 - 数据库读取与密钥获取基于开源项目 [chatlog-keeper](https://github.com/labazhou2024/chatlog-keeper)（MIT License，Copyright (c) 2026 labazhou2024），其 `LICENSE` 与 `DISCLAIMER.zh.md` 已随仓库保留在 `tools/chatlog-keeper/`。
+- Windows 版图片/表情 HEVC 解码使用 [ffmpeg](https://ffmpeg.org/)（随 [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) 分发，遵循其各自许可）；SILK 语音解码使用 [pilk](https://github.com/foyoux/pilk)（GPL-3.0）；桌面窗口使用 [pywebview](https://pywebview.flowrl.com/)（BSD-3-Clause）与 [pythonnet](https://pythonnet.github.io/)（MIT）。
+- Windows 版中 `pythonnet` / `pilk` / `ffmpeg` 等第三方二进制随包分发，其许可文本随对应包或见上述项目主页。
 - 小黄脸表情素材来自 [LinYanZhi/wechat-emoji](https://github.com/LinYanZhi/wechat-emoji)，仅用于本机聊天归档的只读展示、非商业用途。
 - 图标与界面设计为本项目原创；图标可通过 `packaging/make_icon.py` 重新生成。

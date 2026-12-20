@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import runtime  # noqa: E402
+from . import mediatools  # noqa: E402
 
 PKG_DIR = Path(__file__).resolve().parent
 BASE = runtime.BASE
@@ -395,7 +396,7 @@ def decrypt_emoji(path):
 
 def convert_emoji(data, tmpdir):
     """解密后的表情字节 -> (ext, bytes, note)。
-    GIF/PNG/JPEG/WEBP 原样；wxgf（微信 HEVC 容器）用 VideoToolbox 工具转 JPEG（单帧）或动画 GIF（多帧）。"""
+    GIF/PNG/JPEG/WEBP 原样；wxgf（微信 HEVC 容器）由 HEVC 解码工具（macOS VideoToolbox / Windows ffmpeg）转 JPEG（单帧）或动画 GIF（多帧）。"""
     if not data:
         return None, None, "空内容"
     if data[:3] == b"GIF":
@@ -407,29 +408,30 @@ def convert_emoji(data, tmpdir):
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp", data, ""
     if data[:4] == b"wxgf":
-        if not WXGF2IMG.exists():
-            return None, None, "wxgf2img 工具缺失"
-        inp = Path(tmpdir) / "emo_in.wxgf"
-        outp = Path(tmpdir) / "emo_out.bin"
-        inp.write_bytes(data)
-        if outp.exists():
-            outp.unlink()
-        try:
-            r = subprocess.run([str(WXGF2IMG), str(inp), str(outp)],
-                               capture_output=True, timeout=90)
-        except Exception as e:
-            return None, None, "wxgf 转换异常: %s" % e
-        if r.returncode != 0 or not outp.exists() or outp.stat().st_size < 100:
-            err = (r.stderr or b"").decode("utf-8", "replace").strip()[:120]
-            return None, None, "wxgf 转换失败(rc=%s %s)" % (r.returncode, err)
-        out = outp.read_bytes()
-        if out[:3] == b"GIF":
-            return "gif", out, ""
-        if out[:3] == b"\xff\xd8\xff":
-            return "jpg", out, ""
-        if out[:4] == b"\x89PNG":
-            return "png", out, ""
-        return None, None, "wxgf 输出格式未知"
+        if WXGF2IMG.exists():
+            inp = Path(tmpdir) / "emo_in.wxgf"
+            outp = Path(tmpdir) / "emo_out.bin"
+            inp.write_bytes(data)
+            if outp.exists():
+                outp.unlink()
+            try:
+                r = subprocess.run([str(WXGF2IMG), str(inp), str(outp)],
+                                   capture_output=True, timeout=90)
+            except Exception as e:
+                return None, None, "wxgf 转换异常: %s" % e
+            if r.returncode != 0 or not outp.exists() or outp.stat().st_size < 100:
+                err = (r.stderr or b"").decode("utf-8", "replace").strip()[:120]
+                return None, None, "wxgf 转换失败(rc=%s %s)" % (r.returncode, err)
+            out = outp.read_bytes()
+            if out[:3] == b"GIF":
+                return "gif", out, ""
+            if out[:3] == b"\xff\xd8\xff":
+                return "jpg", out, ""
+            if out[:4] == b"\x89PNG":
+                return "png", out, ""
+            return None, None, "wxgf 输出格式未知"
+        # Windows / 无预编译工具：Python 解析 + ffmpeg 解码（mediatools）
+        return mediatools.wxgf_to_emoji(data)
     return None, None, "未知表情格式: %s" % data[:8].hex()
 
 
@@ -491,18 +493,24 @@ def decrypt_dat_bytes(path, tmpdir):
         return None, None, variant, None
     ext = detect_ext(out)
     if ext == "wxgf":
-        inp = Path(tmpdir) / "conv_in.wxgf"
-        outp = Path(tmpdir) / "conv_out.jpg"
-        inp.write_bytes(out)
-        if outp.exists():
-            outp.unlink()
-        try:
-            r = subprocess.run([str(HEVC_BIN), str(inp), str(outp)],
-                               capture_output=True, timeout=90)
-        except Exception:
-            r = None
-        if r is not None and r.returncode == 0 and outp.exists() and outp.stat().st_size > 1000:
-            return "jpg", outp.read_bytes(), variant, "decrypt_%s+wxgf2jpeg" % variant
+        jpg = None
+        if HEVC_BIN.exists():
+            inp = Path(tmpdir) / "conv_in.wxgf"
+            outp = Path(tmpdir) / "conv_out.jpg"
+            inp.write_bytes(out)
+            if outp.exists():
+                outp.unlink()
+            try:
+                r = subprocess.run([str(HEVC_BIN), str(inp), str(outp)],
+                                   capture_output=True, timeout=90)
+            except Exception:
+                r = None
+            if r is not None and r.returncode == 0 and outp.exists() and outp.stat().st_size > 1000:
+                jpg = outp.read_bytes()
+        if jpg is None:
+            jpg = mediatools.wxgf_to_jpeg(out)
+        if jpg:
+            return "jpg", jpg, variant, "decrypt_%s+wxgf2jpeg" % variant
         return None, None, variant, None
     return ext, out, variant, "decrypt_%s" % variant
 
@@ -1809,19 +1817,24 @@ def export_one(conv, out_dir, ctx, export_date, months=None):
                     sdir, silk_path, Path("media") / "voice",
                     "voice_%s.silk" % local_id)
                 # decode SILK_V3 -> 24kHz 16-bit mono PCM -> WAV
-                silk_tmp = Path(tmpdir) / "v_in.silk"
-                pcm_tmp = Path(tmpdir) / "v_out.pcm"
-                silk_tmp.write_bytes(vblob)
-                if pcm_tmp.exists():
-                    pcm_tmp.unlink()
-                try:
-                    rr = subprocess.run([str(SILK_DEC), str(silk_tmp), str(pcm_tmp), "-quiet"],
-                                        capture_output=True, timeout=60)
-                except Exception:
-                    rr = None
-                if (rr is not None and rr.returncode == 0 and pcm_tmp.exists()
-                        and pcm_tmp.stat().st_size > 0):
-                    pcm = pcm_tmp.read_bytes()
+                pcm = None
+                if SILK_DEC.exists():
+                    silk_tmp = Path(tmpdir) / "v_in.silk"
+                    pcm_tmp = Path(tmpdir) / "v_out.pcm"
+                    silk_tmp.write_bytes(vblob)
+                    if pcm_tmp.exists():
+                        pcm_tmp.unlink()
+                    try:
+                        rr = subprocess.run([str(SILK_DEC), str(silk_tmp), str(pcm_tmp), "-quiet"],
+                                            capture_output=True, timeout=60)
+                    except Exception:
+                        rr = None
+                    if (rr is not None and rr.returncode == 0 and pcm_tmp.exists()
+                            and pcm_tmp.stat().st_size > 0):
+                        pcm = pcm_tmp.read_bytes()
+                if pcm is None:
+                    pcm = mediatools.silk_to_pcm(vblob)
+                if pcm:
                     wav_path = vdir / ("voice_%s.wav" % local_id)
                     with wave.open(str(wav_path), "wb") as wf:
                         wf.setnchannels(1)
@@ -2477,7 +2490,7 @@ h1{font-size:20px;margin:0 0 6px}
               "- `index.html` 总入口；每个会话目录下 `chat.html` 可浏览、搜索。",
               "- `gaps.md`：缺口报告（仅缩略图图片、缺原件文件、缺语音、缺视频原件、视频文件不完整、缺表情）。",
               "- `messages.json`：全量消息（seq/local_id/server_id/ts/kind/sender/text/raw/media）。",
-              "- `media/images/`：已解密图片（V2: AES-128-ECB + XOR；wxgf 为 HEVC 静图，经 VideoToolbox 转 JPEG）。",
+              "- `media/images/`：已解密图片（V2: AES-128-ECB + XOR；wxgf 为 HEVC 静图，经 HEVC 解码工具转 JPEG：macOS 用 VideoToolbox，Windows 用 ffmpeg）。",
               "- `media/images_raw/`：微信原始加密图片 .dat（原样保留，可作溯源底账）。",
               "- `media/voice/`：语音，`.wav`（24kHz/16bit/单声道，可直接播放）与原始 `.silk`（SILK_V3，来自 media_0.db VoiceInfo）。",
               "- `media/videos/`：视频原件 `video_<seq>_<hash>.mp4`（来自 msg/video/<YYYY-MM>/<hash>.mp4，原样复制）与 `*_poster.jpg` 预览图；本地文件小于消息声明字节数时在页面标注“文件不完整”。",
@@ -2537,10 +2550,10 @@ h1{font-size:20px;margin:0 0 6px}
         "media_sources": media_entries,
         "files": file_entries,
         "notes": [
-            "images: V2 key = md5(str(uin)+wxid)[:16]" + uin_note + "；wxgf 为 HEVC 静图，由 VideoToolbox 转 JPEG；images_raw 保留加密 .dat 原件",
+            "images: V2 key = md5(str(uin)+wxid)[:16]" + uin_note + "；wxgf 为 HEVC 静图，由 HEVC 解码工具（macOS VideoToolbox / Windows ffmpeg）转 JPEG；images_raw 保留加密 .dat 原件",
             "voice: 来自 db_storage/message/media_0.db VoiceInfo.voice_data（SILK_V3），解码为 24kHz/16bit/mono WAV，同时保留 .silk；VoiceInfo 缺行的语音标为“语音文件不在本机”",
             "video: 消息 packed_info_data 内的 32 位 hex 即 msg/video/<YYYY-MM>/<hash>.mp4 文件名；原件原样复制到 media/videos/，预览图取同 hash 的 .jpg（无则 _thumb.jpg）；本地字节数 < 消息 length 时标 incomplete 并在页面提示“文件不完整”",
-            "emoji: 消息 XML 的 md5 对应 cache/<YYYY-MM>/Emoticon/<xx>/<md5>；文件用 AES-128-CBC（key=IV=md5(f\"{uin}{wxid}EMOTICON\")，PKCS7）解密；解密后 wxgf 为 HEVC 动图容器，由 tools/bin/wxgfx2img（VideoToolbox）转 JPEG/动画 GIF",
+            "emoji: 消息 XML 的 md5 对应 cache/<YYYY-MM>/Emoticon/<xx>/<md5>；文件用 AES-128-CBC（key=IV=md5(f\"{uin}{wxid}EMOTICON\")，PKCS7）解密；解密后 wxgf 为 HEVC 动图容器，由 HEVC 解码工具（macOS VideoToolbox / Windows ffmpeg）转 JPEG/动画 GIF",
             "text_emoji: 文本里的 [微笑]/[抱拳]/[OK] 等是微信内置小黄脸表情标记，导出时映射为 wxarchive/assets/wxemoji/<名称>.png（128x128，来自 github.com/LinYanZhi/wechat-emoji）并复制到 media/wxemoji/e_<hash8>.png；messages.json 的 text 保留原始 [名称] 文本",
             "forward: 合并转发（appmsg type=19）解析 recorditem 内层 XML：datalist/dataitem 的 datatype 1文本 2图片 3语音 4视频 5链接 6位置 8文件，页面渲染为可展开卡片；内层图片解密自 msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>（原图）与 <项序号>_t（缩略图）（V2 加密，解密后大小 = 声明 datasize/thumbsize），按文件序号⊆图片项下标且同月/尺寸匹配确定归属；内层语音/视频原件不在本机、仅展示摘要；messages.json 的 forward 字段保存解析结果（图片项含 image.thumb/image.full）",
             "link: 链接/分享卡片（appmsg type=5）解析 title/des/url/sourcedisplayname 渲染为卡片；缩略图取 cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg（明文 JPEG）复制到 media/links/；messages.json 的 link 字段保存解析结果",

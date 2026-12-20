@@ -1,0 +1,92 @@
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-win.txt
+
+      - name: Verify dependencies
+        run: |
+          python -c "import pilk, imageio_ffmpeg, webview, Crypto, zstandard, PIL, pythonnet, clr_loader; print('pilk', pilk.__version__); print('ffmpeg', imageio_ffmpeg.get_ffmpeg_exe())"
+
+      - name: Build with PyInstaller
+        run: python -m PyInstaller packaging/WxArchive-win.spec --noconfirm --clean --distpath dist/win --workpath build/win
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $dist = 'dist/win/WxArchive'
+          if (-not (Test-Path "$dist/WxArchive.exe")) { throw 'WxArchive.exe missing' }
+          if (-not (Test-Path "$dist/WxArchiveCLI.exe")) { throw 'WxArchiveCLI.exe missing' }
+
+          $ver = (& "$dist/WxArchiveCLI.exe" --version | Out-String).Trim()
+          Write-Host "version output: $ver"
+          if ($ver -ne 'wechat-export 1.1.0') { throw "unexpected version: $ver" }
+
+          $help = (& "$dist/WxArchiveCLI.exe" --help | Out-String)
+          if ($help -notmatch 'usage: wechat-export') { throw 'help output unexpected' }
+          $noarg = (& "$dist/WxArchiveCLI.exe" | Out-String)
+          if ($noarg -notmatch 'usage: wechat-export') { throw 'cli without args should print help' }
+
+          $need = @(
+            '_internal/wxarchive/webui.html',
+            '_internal/wxarchive/assets/wxemoji',
+            '_internal/tools/chatlog-keeper/chatlog_keeper/__init__.py',
+            '_internal/tools/chatlog-keeper/chatlog_keeper/scripts/windows_wechat_get_key.ps1',
+            '_internal/clr_loader/ffi/dlls/amd64/ClrLoader.dll',
+            '_internal/pythonnet/runtime/Python.Runtime.dll',
+            '_internal/webview/lib/Microsoft.Web.WebView2.Core.dll'
+          )
+          foreach ($p in $need) {
+            if (-not (Test-Path (Join-Path $dist $p))) { throw "missing bundled resource: $p" }
+          }
+          $ff = Get-ChildItem "$dist/_internal/tools/bin" -Filter 'ffmpeg*.exe' -ErrorAction SilentlyContinue
+          if (-not $ff) { throw 'ffmpeg bundled executable missing' }
+          Write-Host "ffmpeg bundled: $($ff[0].Name) $($ff[0].Length) bytes"
+          $pilk = Get-ChildItem "$dist/_internal" -Recurse -Filter '_pilk*.pyd' -ErrorAction SilentlyContinue
+          if (-not $pilk) { throw 'pilk extension missing' }
+          Write-Host "pilk extension: $($pilk[0].Name)"
+
+          # 隔离配置目录冒烟：验证打包后默认配置路径可用
+          $env:WXARCHIVE_HOME = Join-Path $env:RUNNER_TEMP 'wxhome'
+          $cfg = (& "$dist/WxArchiveCLI.exe" config | Out-String)
+          if ($cfg -notmatch 'out_dir') { throw 'config output unexpected' }
+          Write-Host $cfg
+
+      - name: Package zip
+        run: python packaging/make_win_zip.py --src dist/win/WxArchive --out-dir dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WxArchive-Windows-x64
+          path: |
+            dist/WxArchive-*-Windows-x64.zip
+            dist/WxArchive-*-Windows-x64.zip.sha256

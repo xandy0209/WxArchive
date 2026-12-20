@@ -1,0 +1,98 @@
+微信聊天记录导出（WxArchive）Windows 版 使用说明
+版本：1.1.0
+
+一、运行环境
+- Windows 10 / 11（64 位，x64）。
+- 本机已安装并登录电脑版微信（微信 4.x）。
+- 工具只读取本机微信数据库快照与媒体文件，不提供任何联网/上传到 NAS 的功能，
+  不修改微信原始数据、不删除任何聊天记录。
+- 不依赖 Python；图片/表情（wxgf HEVC）由内置 ffmpeg 解码，语音（SILK）由内置 pilk 解码。
+
+二、首次打开
+1. 解压 WxArchive-1.1.0-Windows-x64.zip，得到 WxArchive-Windows 文件夹（请整体保留，不要只拷 exe）。
+2. 双击其中的 WxArchive.exe 打开桌面窗口（窗口标题「微信聊天记录导出」）。
+   - 若系统缺少 WebView2 Runtime，程序会自动改用默认浏览器打开本地导出界面，并在屏幕弹窗提示地址；
+     也可手动运行 WxArchiveCLI.exe web 用浏览器操作。
+   - 程序未做数字签名，若 SmartScreen 提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
+   - 若弹出防火墙/网络提示，允许即可（程序只监听本机 127.0.0.1）。
+
+三、界面使用步骤
+1. 密钥：
+   - 若顶部出现黄色提示「未找到微信数据库密钥缓存…」，先点右上角「获取密钥」。
+   - 程序会在本机自动尝试获取（先扫描运行中的微信内存，失败再用调试器方式启动微信读取；
+     期间可能自动关闭并重新打开微信，需要按微信窗口提示完成登录）。全部过程只在本机完成，不联网。
+   - 成功后按提示点「重新扫描」刷新会话清单；密钥只保存在本机用户目录，不写入安装包。
+   - 如自动获取失败，可用命令行手动重试：
+     WxArchiveCLI.exe keyrun extract-key --source wechat --method active --data-root <xwechat_files 路径>
+2. 会话清单：
+   - 首次使用点「扫描会话清单」或右上角「重新扫描」。
+   - 可按 全部/群聊/单聊/不限/未导出/已导出 筛选，支持搜索会话名称、勾选、勾选当前筛选、
+     反选当前筛选、清空选择。
+   - 排序：点击「消息 / 图片 / 语音 / 视频 / 文件 / 表情」或「最近消息」列头即可排序
+     （首次点击为从大到小 / 最新在前，再点切换升序 / 降序；列头箭头指示当前排序方向，
+     与搜索、筛选可叠加）。
+3. 导出设置（右侧）：
+   - 输出目录：默认 文档\微信记录导出\当天日期；点「浏览…」可选已有目录
+     （例如之前导出的磁盘目录）；修改后自动记住。
+   - 备份年月：起始 / 结束年月默认均为「不限」（导出所选会话的全部消息）；
+     可选择年月范围（如 2026-08 至 2026-09，起止选同一个月即只备份该月），
+     只导出该年月范围内的消息，聊天页副标题与 messages.json 的 month_filter 会记录筛选条件。
+     下方实时显示所选会话在所选年月内的消息条数 / 全部条数；所选年月内无消息的会话在列表中会变淡，
+     导出时自动跳过。消息按本机时区的自然年月划分。
+   - 点「开始导出」后在“进度”区查看阶段、当前会话、日志与结果；
+     「取消」会在当前会话完成后停止。
+   - 再次对同一目录导出会自动续跑：跳过已导出的会话，只补新增或上次失败的会话；
+     若备份年月条件与上次不同，则清掉该会话旧归档并按当前年月重导。
+     分批 / 补导只更新本次涉及的会话，归档首页与校验清单始终保留该目录中全部已导出会话。
+4. 导出完成后：
+   - 点结果区的「打开归档首页」「缺口报告 gaps.md」「说明 README」；
+     程序会在系统默认浏览器打开对应页面（也可点右上角「在浏览器中打开」）。
+   - 归档目录内 index.html 为总入口，各会话目录内 chat.html 可直接双击用浏览器查看，
+     图片、视频、语音、表情、文件、引用、链接卡片、位置卡片、小程序卡片、合并转发等均已本地化；
+     小程序卡片可点击打开：有对应网页版时在新标签页打开，否则调用微信打开小程序（需联网/已登录微信）。
+   - 页面顶部搜索框只高亮定位、不过滤消息：全部消息保持可见便于查看上下文，
+     命中项黄框标记、当前项绿框并居中滚动，回车跳到下一条匹配，Esc 清空。
+   - 缺口（仅缩略图图片、缺原件、视频不完整、缺表情等）见 gaps.md。
+
+四、数据与配置位置
+- 归档输出：你选择的输出目录（默认 文档\微信记录导出\日期）。
+- 应用配置/会话清单/日志/密钥缓存：%LOCALAPPDATA%\WxArchive\
+  - wxarchive_config.json：输出目录、端口；
+  - sessions.json / sessions.csv：会话清单；
+  - app.log：运行日志（排障用）；
+  - secrets\：按当前微信账号自动推导的图片/UIN 缓存（当前用户私有权限）。
+- 数据库密钥缓存：%LOCALAPPDATA%\chatlog-keeper\data\secrets\wechat_accounts\（仅本机，当前用户私有）。
+- 微信数据目录（xwechat_files）：默认在 文档\xwechat_files；若你在微信设置里改过存储位置，
+  程序会自动读取 %APPDATA%\Tencent\xwechat\config\*.ini 与各磁盘常见目录进行探测，
+  也可用环境变量 WXARCHIVE_WX_ROOT=<xwechat_files 路径> 指定。
+- 把软件发给别人时，只需发送 WxArchive-1.1.0-Windows-x64.zip；不要把你本机的
+  %LOCALAPPDATA%\WxArchive、%LOCALAPPDATA%\chatlog-keeper 或导出的聊天记录一起发出去。
+
+五、命令行（WxArchiveCLI.exe，控制台版）
+- 在 WxArchive-Windows 文件夹中打开 PowerShell / 命令提示符：
+  WxArchiveCLI.exe --version
+  WxArchiveCLI.exe scan
+  WxArchiveCLI.exe export --pick 21,94,105,272 --out D:\微信导出 [--force]
+  WxArchiveCLI.exe export --pick 21,94 --months 2026-08~2026-10 --out D:\微信导出
+    （--months 也可写单月 2026-08、逗号列表 2026-08,2026-09 或整年 2026；不写=导出全部）
+  WxArchiveCLI.exe web [--port 8765] [--no-open]
+  WxArchiveCLI.exe config [--out ...] [--port ...]
+  WxArchiveCLI.exe app
+  WxArchiveCLI.exe keyrun extract-key --source wechat --method active --data-root <xwechat_files>
+- 说明：WxArchive.exe（桌面版）与 WxArchiveCLI.exe 功能相同、共享配置；脚本或排障时请用
+  WxArchiveCLI.exe 以查看控制台输出。环境变量 WXARCHIVE_HOME=<目录> 可隔离配置目录，
+  WXARCHIVE_WX_ROOT=<xwechat_files 路径> 指定微信数据目录，WXARCHIVE_ACCOUNT=<账号目录名> 指定账号。
+
+六、常见问题
+- 提示「未检测到电脑版微信数据目录」：确认已安装并登录电脑版微信，或检查 WXARCHIVE_WX_ROOT。
+- 提示「未找到微信数据库密钥缓存」：点右上角「获取密钥」，或按上面 keyrun 命令获取。
+- 图片/表情/语音未还原：确认杀毒软件未拦截包内 _internal\tools\bin\ffmpeg-*.exe 与 _pilk*.pyd；
+  缺口明细见归档目录 gaps.md。
+- 端口被占用：程序会自动从 8765 起尝试后续端口，不影响使用。
+- 导出耗时：取决于会话数量与媒体大小；取消/中断后再次导出会续跑。
+
+七、第三方组件
+- 数据库读取与密钥获取基于 chatlog-keeper（MIT License，Copyright (c) 2026 labazhou2024）。
+- 图片/表情 HEVC 解码使用 ffmpeg（随 imageio-ffmpeg 分发，遵循其各自许可）。
+- 语音 SILK 解码使用 pilk（GPL-3.0）。
+- 小黄脸表情素材来自 LinYanZhi/wechat-emoji，仅用于本机聊天归档的只读展示、非商业用途。

@@ -10,6 +10,9 @@ from pathlib import Path
 
 FROZEN = bool(getattr(sys, "frozen", False))
 PKG_DIR = Path(__file__).resolve().parent
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
 
 
 def _res_dir():
@@ -48,8 +51,12 @@ def _find_data(*rel_parts):
 WX_EMOJI_DIR = _find_data("wxarchive", "assets", "wxemoji") if FROZEN else (PKG_DIR / "assets" / "wxemoji")
 WEBUI_PATH = _find_data("wxarchive", "webui.html") if FROZEN else (PKG_DIR / "webui.html")
 
-_DEFAULT_WX_ROOT = Path.home() / "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files"
-WX_ROOT = Path(os.environ.get("WXARCHIVE_WX_ROOT") or _DEFAULT_WX_ROOT).expanduser()
+if IS_WIN:
+    _DEFAULT_WX_ROOT = Path.home() / "Documents" / "xwechat_files"
+elif IS_MAC:
+    _DEFAULT_WX_ROOT = Path.home() / "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files"
+else:
+    _DEFAULT_WX_ROOT = Path.home() / "Documents" / "xwechat_files"
 
 
 def _choose_user_dir():
@@ -57,7 +64,13 @@ def _choose_user_dir():
     if env:
         return Path(env).expanduser().resolve()
     if FROZEN:
-        return Path.home() / "Library" / "Application Support" / "WxArchive"
+        if IS_WIN:
+            base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+            return Path(base) / "WxArchive"
+        if IS_MAC:
+            return Path.home() / "Library" / "Application Support" / "WxArchive"
+        xdg = os.environ.get("XDG_DATA_HOME")
+        return (Path(xdg) if xdg else Path.home() / ".local" / "share") / "WxArchive"
     return BASE
 
 
@@ -70,6 +83,101 @@ CONFIG_PATH = USER_DIR / "wxarchive_config.json"
 SESSIONS_JSON = USER_DIR / "sessions.json"
 SESSIONS_CSV = USER_DIR / "sessions.csv"
 LOG_PATH = USER_DIR / "app.log"
+
+
+def _configured_wx_root_for_win():
+    """Windows：读取微信 4.x 配置记录（%APPDATA%\\Tencent\\xwechat\\config\\*.ini）中的存储路径。"""
+    appdata = (os.environ.get("APPDATA") or "").strip()
+    if not appdata:
+        return None
+    try:
+        records = sorted((Path(appdata) / "Tencent" / "xwechat" / "config").glob("*.ini"))
+    except OSError:
+        return None
+    docs = [Path.home() / "Documents", Path.home() / "OneDrive" / "Documents",
+            Path.home() / "OneDrive" / "文档"]
+    for record in records:
+        try:
+            raw = record.read_bytes()[:4097]
+        except OSError:
+            continue
+        if len(raw) > 4096:
+            continue
+        for enc in ("utf-8-sig", "mbcs", "gbk"):
+            try:
+                value = raw.decode(enc).strip().strip("\x00").strip()
+                break
+            except (UnicodeError, LookupError):
+                value = ""
+        if not value:
+            continue
+        if value.lower().rstrip(":") in ("mydocument", "mydocuments"):
+            for d in docs:
+                cand = d / "xwechat_files"
+                if cand.is_dir():
+                    return cand
+            continue
+        try:
+            base = Path(value)
+            if not base.is_absolute():
+                continue
+            cand = base if base.name.lower() == "xwechat_files" else base / "xwechat_files"
+            if cand.is_dir():
+                return cand
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _discover_wx_root():
+    """按平台自动探测微信 4.x 数据根目录（xwechat_files）；找不到时返回默认路径。"""
+    env = (os.environ.get("WXARCHIVE_WX_ROOT") or "").strip()
+    if env:
+        return Path(env).expanduser()
+    try:
+        if CONFIG_PATH.exists():
+            cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            custom = str((cfg or {}).get("wx_root") or "").strip()
+            if custom and Path(custom).expanduser().is_dir():
+                return Path(custom).expanduser()
+    except Exception:
+        pass
+    if IS_WIN:
+        cands = []
+        configured = _configured_wx_root_for_win()
+        if configured is not None:
+            cands.append(configured)
+        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+            root = Path(letter + ":/")
+            try:
+                if root.exists():
+                    cands.append(root / "wechat files" / "xwechat_files")
+                    cands.append(root / "xwechat_files")
+            except OSError:
+                pass
+        for docs in (Path.home() / "Documents", Path.home() / "OneDrive" / "Documents",
+                     Path.home() / "OneDrive" / "文档", Path.home()):
+            cands.append(docs / "xwechat_files")
+        for c in cands:
+            try:
+                if c.is_dir():
+                    return c
+            except OSError:
+                continue
+        return _DEFAULT_WX_ROOT
+    if IS_MAC:
+        return _DEFAULT_WX_ROOT
+    for cand in (Path.home() / "Documents" / "xwechat_files",
+                 Path.home() / ".xwechat_files"):
+        try:
+            if cand.is_dir():
+                return cand
+        except OSError:
+            continue
+    return _DEFAULT_WX_ROOT
+
+
+WX_ROOT = _discover_wx_root()
 
 _LEGACY_SECRETS = BASE / "tools" / "chatlog-keeper" / "data" / "secrets"
 if FROZEN or os.environ.get("WXARCHIVE_HOME"):
@@ -133,10 +241,17 @@ def list_accounts():
 
 
 def _ck_data_dir():
+    """与 chatlog_keeper.core._path_resolver.data_dir() 保持一致的密钥数据根目录。"""
     env = (os.environ.get("CHATLOG_KEEPER_DATA_DIR") or "").strip()
     if env:
         return Path(env).expanduser()
-    return Path.home() / "Library" / "Application Support" / "chatlog-keeper"
+    if IS_WIN:
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "chatlog-keeper" / "data"
+    if IS_MAC:
+        return Path.home() / "Library" / "Application Support" / "chatlog-keeper"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    return (Path(xdg) if xdg else Path.home() / ".local" / "share") / "chatlog-keeper"
 
 
 def _key_cache_exists(account):
@@ -201,9 +316,23 @@ def _ensure_private_dir():
 
 def _write_private(path, text):
     _ensure_private_dir()
+    if IS_WIN:
+        # Windows 上优先用 chatlog-keeper 的私密写入（自动收紧 ACL），保证其 read_secret_text 能读取
+        try:
+            ck = str(CHATLOG_KEEPER_DIR)
+            if os.path.isdir(ck) and ck not in sys.path:
+                sys.path.insert(0, ck)
+            from chatlog_keeper.core._secrets import write_secret_text
+            if write_secret_text(path, text):
+                return
+        except Exception:
+            pass
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.chmod(tmp, 0o600)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     os.replace(str(tmp), str(path))
     try:
         os.chmod(path, 0o600)
@@ -231,6 +360,14 @@ def find_uin(account=None):
         _DEFAULT_WX_ROOT.parent / "app_data" / "net" / "kvcomm",
         WX_ROOT / account / "app_data" / "net" / "kvcomm" if account else None,
     ]
+    if IS_WIN:
+        appdata = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+        for rel in (("Tencent", "xwechat", "net", "kvcomm"),
+                    ("Tencent", "xwechat", "net_1", "kvcomm"),
+                    ("Tencent", "xwechat", "ilink", "kvcomm"),
+                    ("Tencent", "xwechat", "roam", "ilink", "kvcomm"),
+                    ("Tencent", "WeChat", "kvcomm")):
+            dirs.append(appdata.joinpath(*rel))
     loose = []
     for d in dirs:
         if not d or not d.is_dir():

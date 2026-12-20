@@ -1,0 +1,29 @@
+# UTF-8
+# PyInstaller Windows 版本资源（命令行版 WxArchiveCLI.exe）
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(1, 1, 0, 0),
+    prodvers=(1, 1, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        '080404b0',
+        [StringStruct('CompanyName', 'WxArchive'),
+         StringStruct('FileDescription', '微信聊天记录只读导出工具（命令行版）'),
+         StringStruct('FileVersion', '1.1.0'),
+         StringStruct('InternalName', 'WxArchiveCLI'),
+         StringStruct('LegalCopyright', '© 2026 WxArchive 版权所有'),
+         StringStruct('OriginalFilename', 'WxArchiveCLI.exe'),
+         StringStruct('ProductName', 'WxArchive'),
+         StringStruct('ProductVersion', '1.1.0')])
+    ]),
+    VarFileInfo([VarStruct('Translation', [2052, 1200])])
+  ]
+)

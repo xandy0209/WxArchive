@@ -1,0 +1,9 @@
+# Windows 打包 / 运行依赖（必须 Python 3.11 x64：pilk 0.2.4 只提供 cp36–cp311 的 win_amd64 预编译 wheel）
+pyinstaller>=6.10
+pywebview>=6.0
+pythonnet>=3.0
+pycryptodome>=3.20
+zstandard>=0.22
+pillow>=10.0
+imageio-ffmpeg>=0.5
+pilk==0.2.4
