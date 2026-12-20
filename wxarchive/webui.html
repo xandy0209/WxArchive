@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>微信聊天记录导出</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --line: #e4e7ec; --line-soft: #eef0f3;
+    --text: #1d2129; --text-2: #4e5969; --text-3: #86909c;
+    --accent: #07c160; --accent-dark: #06ad56; --accent-soft: #e8f8ef;
+    --danger: #d93026; --danger-soft: #fdeceb; --warn: #b26a00; --warn-soft: #fff4e0;
+    --info: #1f6feb; --info-soft: #e8f1ff;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    color: var(--text); background: var(--bg);
+    display: flex; flex-direction: column;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .muted { color: var(--text-3); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+  header.top {
+    flex: none; display: flex; align-items: center; gap: 12px;
+    padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line);
+  }
+  header.top .logo { width: 30px; height: 30px; flex: none; display: block; }
+  header.top .logo svg { display: block; width: 30px; height: 30px; }
+  header.top h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  header.top .meta { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header.top .spacer { flex: 1; }
+
+  .btn {
+    border: 1px solid var(--line); background: #fff; border-radius: 8px;
+    padding: 6px 12px; font-size: 13px; line-height: 1.4; white-space: nowrap;
+    transition: border-color .15s, background .15s;
+  }
+  .btn:hover:not(:disabled) { border-color: #c9cdd4; background: #fafbfc; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
+  .btn.danger { color: var(--danger); border-color: #f2b8b5; }
+  .btn.small { padding: 3px 9px; font-size: 12px; }
+
+  main {
+    flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px;
+    gap: 14px; padding: 14px 20px 18px;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  }
+  .card .hd {
+    flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 14px; border-bottom: 1px solid var(--line-soft);
+  }
+  .card .hd .title { font-weight: 600; font-size: 13px; }
+
+  .search {
+    flex: 1 1 180px; min-width: 140px; max-width: 320px;
+    border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; outline: none;
+    background: #fafbfc;
+  }
+  .search:focus { border-color: var(--accent); background: #fff; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .seg button { border: 0; background: #fff; padding: 5px 10px; font-size: 12px; color: var(--text-2); }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+
+  .table-wrap { flex: 1; min-height: 0; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  thead th {
+    position: sticky; top: 0; z-index: 1; background: #fafbfc; text-align: left;
+    color: var(--text-3); font-weight: 500; padding: 7px 8px; border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  thead th.num, tbody td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  thead th.sortable { cursor: pointer; user-select: none; -webkit-user-select: none; }
+  thead th.sortable:hover { color: var(--text); }
+  thead th.sortable .sort-ind {
+    display: inline-block; width: 9px; margin-left: 2px; font-size: 8px; line-height: 1;
+    text-align: right; color: var(--text-3); vertical-align: 1px;
+  }
+  thead th.sortable .sort-ind::before { content: "\2195"; opacity: .45; }
+  thead th.sortable:hover .sort-ind::before { opacity: .9; }
+  thead th.sortable.desc .sort-ind::before { content: "\25BC"; color: var(--accent-dark); opacity: 1; }
+  thead th.sortable.asc .sort-ind::before { content: "\25B2"; color: var(--accent-dark); opacity: 1; }
+  tbody td { padding: 6px 8px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+  tbody tr:hover { background: #fafcfb; }
+  tbody tr.selected { background: var(--accent-soft); }
+  tbody tr.sel-exported { background: #f3f9ff; }
+  td.nm { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+  td.nm .tag {
+    display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 4px; margin-left: 5px;
+    vertical-align: 1px;
+  }
+  .tag.group { background: var(--info-soft); color: var(--info); }
+  .tag.single { background: #f2f3f5; color: var(--text-2); }
+  .tag.done { background: var(--accent-soft); color: var(--accent-dark); }
+  td .ck { width: 15px; height: 15px; accent-color: var(--accent); vertical-align: -2px; }
+  td.time { color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+  .empty { padding: 48px 20px; text-align: center; color: var(--text-3); }
+  .empty p { margin: 0 0 14px; }
+  .foot {
+    flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 14px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--text-2);
+    background: #fcfcfd;
+  }
+  .foot .spacer { flex: 1; }
+
+  aside { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; padding-right: 2px; }
+  .pane { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .pane label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+  .pane input[type=text], .pane select {
+    width: 100%; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px;
+    background: #fff; outline: none; font-size: 12.5px;
+  }
+  .pane input[type=text]:focus, .pane select:focus { border-color: var(--accent); }
+  .chk { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--text); }
+  .chk input { width: 15px; height: 15px; accent-color: var(--accent); }
+  .hint { font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .bar { height: 8px; border-radius: 99px; background: #eceff3; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #07c160, #33d685); transition: width .3s; }
+  .bar.indet > i { width: 35%; animation: indet 1.3s infinite ease-in-out; }
+  @keyframes indet { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+  .prog { display: flex; flex-direction: column; gap: 8px; }
+  .prog .line { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-2); }
+  .prog .cur { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .log {
+    margin: 0; padding: 8px 10px; border-radius: 8px; background: #f7f8fa; border: 1px solid var(--line-soft);
+    font: 11.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--text-2); height: 168px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+  }
+  .sum { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; font-size: 12px; }
+  .sum .k { color: var(--text-3); }
+  .sum .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .banner { border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.5; word-break: break-all; }
+  .banner.ok { background: var(--accent-soft); color: #076c3b; }
+  .banner.err { background: var(--danger-soft); color: #a11f18; }
+  .banner.warn { background: var(--warn-soft); color: var(--warn); }
+  .links { display: flex; gap: 8px; flex-wrap: wrap; }
+  .links a {
+    text-decoration: none; color: var(--accent-dark); border: 1px solid #b7e4c9;
+    background: #f4fcf7; border-radius: 7px; padding: 5px 10px; font-size: 12.5px; font-weight: 600;
+  }
+  .links a:hover { background: var(--accent-soft); }
+  .dirrow { display: flex; gap: 6px; align-items: center; }
+  .dirrow input { flex: 1; min-width: 0; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(20px);
+    background: #1d2129; color: #fff; border-radius: 8px; padding: 8px 16px; font-size: 13px;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 20; max-width: 80vw;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 1040px) {
+    main { grid-template-columns: 1fr; grid-template-rows: minmax(320px, 1fr) auto; }
+    aside { overflow: visible; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="logo" aria-hidden="true">
+    <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="wxlBg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#2CD682"/><stop offset="1" stop-color="#03964E"/>
+        </linearGradient>
+        <linearGradient id="wxlAm" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#FFCB54"/><stop offset="1" stop-color="#FF9210"/>
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="60" height="60" rx="11.5" fill="url(#wxlBg)"/>
+      <rect x="11.75" y="12.9" width="38" height="24.9" rx="8" fill="#fff"/>
+      <polygon points="17.8,35.6 16.1,46.4 27.4,37.1" fill="#fff"/>
+      <circle cx="24.9" cy="25.3" r="2.2" fill="#07C160"/>
+      <circle cx="30.8" cy="25.3" r="2.2" fill="#07C160"/>
+      <circle cx="36.6" cy="25.3" r="2.2" fill="#07C160"/>
+      <circle cx="45.5" cy="43.25" r="9.5" fill="#fff"/>
+      <circle cx="45.5" cy="43.25" r="7.9" fill="url(#wxlAm)"/>
+      <line x1="45.5" y1="39.4" x2="45.5" y2="45.2" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/>
+      <path d="M43.1 42.8 L45.5 45.2 L47.9 42.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="41.6" y="47.9" width="7.8" height="1.5" rx="0.75" fill="#fff"/>
+    </svg>
+  </div>
+  <h1>微信聊天记录导出</h1>
+  <div class="meta" id="meta">加载中…</div>
+  <div class="spacer"></div>
+  <button class="btn small" id="btnRescan" title="重新读取微信数据库，刷新全部会话清单">重新扫描</button>
+  <button class="btn small" id="btnKey" title="从本机微信获取 / 更新数据库密钥（仅保存在本机）">获取密钥</button>
+  <button class="btn small" id="btnBrowser" hidden title="在系统默认浏览器中打开本界面">在浏览器中打开</button>
+</header>
+<div class="banner warn" id="keyBanner" hidden style="margin:10px 20px 0"></div>
+
+<main>
+  <section class="card">
+    <div class="hd">
+      <span class="title" id="listTitle">会话清单</span>
+      <input class="search" id="search" type="text" placeholder="搜索会话名称 / 微信号 / 群 ID">
+      <div class="seg" id="segKind">
+        <button data-v="all" class="on">全部</button>
+        <button data-v="群聊">群聊</button>
+        <button data-v="单聊">单聊</button>
+      </div>
+      <div class="seg" id="segExp">
+        <button data-v="all" class="on">不限</button>
+        <button data-v="no">未导出</button>
+        <button data-v="yes">已导出</button>
+      </div>
+    </div>
+    <div class="table-wrap" id="tableWrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:30px"><input class="ck" type="checkbox" id="ckAll" title="勾选当前筛选结果"></th>
+            <th style="width:44px">序号</th>
+            <th>会话名称</th>
+            <th class="num sortable" style="width:64px" data-sort="messages" title="点击按消息数排序（再点切换升序 / 降序）">消息<span class="sort-ind"></span></th>
+            <th class="num sortable" style="width:52px" data-sort="image" title="点击按图片数排序（再点切换升序 / 降序）">图片<span class="sort-ind"></span></th>
+            <th class="num sortable" style="width:52px" data-sort="voice" title="点击按语音数排序（再点切换升序 / 降序）">语音<span class="sort-ind"></span></th>
+            <th class="num sortable" style="width:52px" data-sort="video" title="点击按视频数排序（再点切换升序 / 降序）">视频<span class="sort-ind"></span></th>
+            <th class="num sortable" style="width:52px" data-sort="file" title="点击按文件数排序（再点切换升序 / 降序）">文件<span class="sort-ind"></span></th>
+            <th class="num sortable" style="width:52px" data-sort="emoji" title="点击按表情数排序（再点切换升序 / 降序）">表情<span class="sort-ind"></span></th>
+            <th class="sortable" style="width:148px" data-sort="last_ts" title="点击按最近消息时间排序（再点切换升序 / 降序）">最近消息<span class="sort-ind"></span></th>
+            <th style="width:148px">最早消息</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+      <div class="empty" id="empty" hidden></div>
+    </div>
+    <div class="foot">
+      <span id="selInfo">已选 0 个</span>
+      <span class="spacer"></span>
+      <button class="btn small" id="btnSelFiltered">勾选当前筛选</button>
+      <button class="btn small" id="btnSelInv">反选当前筛选</button>
+      <button class="btn small" id="btnSelNone">清空选择</button>
+    </div>
+  </section>
+
+  <aside>
+    <section class="card">
+      <div class="hd"><span class="title">导出设置</span></div>
+      <div class="pane">
+        <label class="f">输出目录
+          <div class="dirrow">
+            <input type="text" id="outDir" class="mono" spellcheck="false">
+            <button class="btn small" id="btnPickDir" hidden title="选择输出目录">浏览…</button>
+          </div>
+        </label>
+        <div class="hint">导出的归档（index.html / 各会话页面 / 媒体 / 校验清单）写入此目录。已导出的会话再次导出会自动跳过，只补新增或上次失败的会话。</div>
+        <div style="display:flex;gap:8px;margin-top:2px">
+          <button class="btn primary" id="btnExport" style="flex:1">开始导出</button>
+          <button class="btn danger" id="btnCancel" disabled>取消</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="hd"><span class="title">进度</span><span class="muted" id="phaseTag" style="margin-left:auto;font-size:12px">空闲</span></div>
+      <div class="pane">
+        <div class="prog">
+          <div class="bar" id="bar"><i></i></div>
+          <div class="line"><span class="cur" id="curText">尚未开始</span><span id="cntText">0 / 0</span></div>
+        </div>
+        <pre class="log" id="logBox">等待任务…</pre>
+        <div id="resultBox" hidden style="display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  var S = {
+    sessions: [], count: 0, scannedAt: null, config: null, exported: { cids: [], dirs: [], exists: false },
+    job: null, selected: new Set(), filterText: "", filterKind: "all", filterExp: "all",
+    sortKey: null, sortDir: null,
+    jobRunning: false, lastFinishedAt: null, loadedOnce: false,
+    desktop: false, desktopInit: false, keyInfo: null
+  };
+  function isDesktop() { return !!(window.pywebview && window.pywebview.api); }
+  function initDesktop() {
+    if (S.desktopInit || !isDesktop()) return;
+    S.desktopInit = true; S.desktop = true;
+    $("btnPickDir").hidden = false;
+    $("btnBrowser").hidden = false;
+    try { window.pywebview.api.desktop_ready("webui"); } catch (e) {}
+  }
+  window.addEventListener("pywebviewready", initDesktop);
+  var $ = function (id) { return document.getElementById(id); };
+  var exportedSet = new Set();
+
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove("show"); }, 2600);
+  }
+  function api(path, body) {
+    var opt = body === undefined ? { method: "GET" } : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    };
+    return fetch(path, opt).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok && !j.error) j.error = "HTTP " + r.status;
+        return j;
+      });
+    });
+  }
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+    if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+    return n + " B";
+  }
+  function fmtTime(s) { return s ? String(s).slice(0, 16) : "-"; }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function rebuildExported() {
+    exportedSet = new Set((S.exported && S.exported.cids) || []);
+  }
+
+  function renderKey(k) {
+    S.keyInfo = k || null;
+    var b = $("keyBanner");
+    if (k && k.key === false) {
+      b.textContent = (k.message || "未找到微信数据库密钥缓存，请先获取密钥") +
+        (k.account ? "（账号 " + k.account + "）" : "");
+      b.hidden = false;
+    } else {
+      b.hidden = true; b.textContent = "";
+    }
+  }
+
+  function applyState(doc) {
+    S.sessions = doc.sessions || [];
+    S.count = doc.count || S.sessions.length;
+    S.scannedAt = doc.scanned_at || null;
+    S.config = doc.config || null;
+    S.exported = doc.exported || { cids: [] };
+    rebuildExported();
+    renderKey(doc.key);
+    if (doc.version) $("meta").dataset.version = doc.version;
+    syncFormFromConfig(true);
+    renderMeta();
+    refreshCheckAll();
+    renderTable();
+    if (doc.job) { S.job = doc.job; S.jobRunning = !!doc.job.running; renderJob(doc.job); }
+  }
+
+  function renderMeta() {
+    var v = $("meta").dataset.version || "";
+    var parts = [];
+    if (S.scannedAt) parts.push("扫描于 " + String(S.scannedAt).replace("T", " "));
+    parts.push(S.count + " 个会话");
+    parts.push("已导出 " + exportedSet.size + " 个");
+    if (v) parts.push("v" + v);
+    $("meta").textContent = parts.join("  ·  ");
+    $("listTitle").textContent = "会话清单（" + S.count + "）";
+  }
+
+  function syncFormFromConfig(force) {
+    var cfg = S.config; if (!cfg) return;
+    if (force || document.activeElement !== $("outDir")) $("outDir").value = cfg.out_dir || "";
+  }
+
+  function sortVal(s, key) {
+    if (key === "last_ts") {
+      var n = Number(s.last_ts);
+      if (n) return n;
+      var t = s.last_s ? Date.parse(String(s.last_s).replace(" ", "T")) : NaN;
+      return isNaN(t) ? 0 : Math.floor(t / 1000);
+    }
+    var v = Number(s[key]);
+    return isNaN(v) ? 0 : v;
+  }
+  function sortedRows(rows) {
+    if (!S.sortKey || !S.sortDir) return rows;
+    var key = S.sortKey, sign = S.sortDir === "asc" ? 1 : -1;
+    return rows.slice().sort(function (a, b) {
+      var d = sortVal(a, key) - sortVal(b, key);
+      if (d !== 0) return d * sign;
+      return (parseInt(a.idx, 10) || 0) - (parseInt(b.idx, 10) || 0);
+    });
+  }
+  function updateSortHeader() {
+    var ths = document.querySelectorAll("thead th[data-sort]");
+    for (var i = 0; i < ths.length; i++) {
+      var th = ths[i], on = th.dataset.sort === S.sortKey;
+      th.classList.toggle("asc", on && S.sortDir === "asc");
+      th.classList.toggle("desc", on && S.sortDir === "desc");
+      th.setAttribute("aria-sort", on ? (S.sortDir === "asc" ? "ascending" : "descending") : "none");
+    }
+  }
+  document.querySelector("thead").addEventListener("click", function (e) {
+    var th = e.target && e.target.closest ? e.target.closest("th[data-sort]") : null;
+    if (!th) return;
+    var key = th.dataset.sort;
+    if (S.sortKey === key) {
+      S.sortDir = S.sortDir === "desc" ? "asc" : "desc";
+    } else {
+      S.sortKey = key;
+      S.sortDir = "desc";
+    }
+    updateSortHeader();
+    renderTable();
+  });
+
+  function filtered() {
+    var q = S.filterText.trim().toLowerCase();
+    var rows = S.sessions.filter(function (s) {
+      if (S.filterKind !== "all" && s.kind !== S.filterKind) return false;
+      var ex = exportedSet.has(s.cid);
+      if (S.filterExp === "yes" && !ex) return false;
+      if (S.filterExp === "no" && ex) return false;
+      if (q && (s.name || "").toLowerCase().indexOf(q) < 0 && (s.cid || "").toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+    return sortedRows(rows);
+  }
+
+  function renderTable() {
+    var rows = filtered();
+    updateSortHeader();
+    var tb = $("tbody");
+    var html = [];
+    for (var i = 0; i < rows.length; i++) {
+      var s = rows[i], sel = S.selected.has(s.idx), ex = exportedSet.has(s.cid);
+      html.push(
+        '<tr data-idx="' + esc(s.idx) + '" class="' + (sel ? "selected" : (ex ? "sel-exported" : "")) + '">' +
+        '<td><input class="ck" type="checkbox" data-idx="' + esc(s.idx) + '"' + (sel ? " checked" : "") + '></td>' +
+        '<td class="num">' + esc(s.idx) + '</td>' +
+        '<td class="nm" title="' + esc(s.name + "\n" + s.cid) + '">' + esc(s.name) +
+          '<span class="tag ' + (s.kind === "群聊" ? "group" : "single") + '">' + esc(s.kind) + '</span>' +
+          (ex ? '<span class="tag done">已导出</span>' : '') + '</td>' +
+        '<td class="num">' + s.messages + '</td>' +
+        '<td class="num">' + (s.image || 0) + '</td>' +
+        '<td class="num">' + (s.voice || 0) + '</td>' +
+        '<td class="num">' + (s.video || 0) + '</td>' +
+        '<td class="num">' + (s.file || 0) + '</td>' +
+        '<td class="num">' + (s.emoji || 0) + '</td>' +
+        '<td class="time">' + fmtTime(s.last_s) + '</td>' +
+        '<td class="time">' + fmtTime(s.first_s) + '</td>' +
+        '</tr>');
+    }
+    tb.innerHTML = html.join("");
+    var em = $("empty");
+    if (!S.count) {
+      em.hidden = false;
+      em.innerHTML = '<p>还没有会话清单</p><button class="btn primary" id="btnScanEmpty">扫描会话清单</button>';
+      var b = $("btnScanEmpty"); if (b) b.onclick = doScan;
+    } else if (!rows.length) {
+      em.hidden = false; em.innerHTML = '<p>没有符合当前筛选条件的会话</p>';
+    } else { em.hidden = true; }
+    $("selInfo").textContent = "已选 " + S.selected.size + " 个 / 共 " + S.count + " 个" +
+      (filteredSelCount() !== S.selected.size ? "（当前筛选 " + rows.length + " 个）" : "");
+    $("btnExport").disabled = S.jobRunning || S.selected.size === 0;
+    refreshCheckAll();
+  }
+  function filteredSelCount() {
+    return filtered().filter(function (s) { return S.selected.has(s.idx); }).length;
+  }
+  function refreshCheckAll() {
+    var rows = filtered();
+    var ck = $("ckAll");
+    if (!rows.length) { ck.checked = false; ck.indeterminate = false; return; }
+    var n = 0;
+    for (var i = 0; i < rows.length; i++) if (S.selected.has(rows[i].idx)) n++;
+    ck.checked = n === rows.length;
+    ck.indeterminate = n > 0 && n < rows.length;
+  }
+
+  $("tbody").addEventListener("change", function (e) {
+    var t = e.target;
+    if (t && t.classList && t.classList.contains("ck") && t.dataset.idx) {
+      if (t.checked) S.selected.add(t.dataset.idx); else S.selected.delete(t.dataset.idx);
+      renderTable();
+    }
+  });
+  $("ckAll").addEventListener("change", function () {
+    var rows = filtered();
+    if (this.checked) rows.forEach(function (s) { S.selected.add(s.idx); });
+    else rows.forEach(function (s) { S.selected.delete(s.idx); });
+    renderTable();
+  });
+  $("btnSelFiltered").onclick = function () {
+    filtered().forEach(function (s) { S.selected.add(s.idx); }); renderTable();
+  };
+  $("btnSelInv").onclick = function () {
+    filtered().forEach(function (s) {
+      if (S.selected.has(s.idx)) S.selected.delete(s.idx); else S.selected.add(s.idx);
+    });
+    renderTable();
+  };
+  $("btnSelNone").onclick = function () { S.selected.clear(); renderTable(); };
+  $("search").addEventListener("input", function () { S.filterText = this.value; renderTable(); });
+  $("segKind").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    [].forEach.call(this.children, function (x) { x.classList.remove("on"); });
+    b.classList.add("on"); S.filterKind = b.dataset.v; renderTable();
+  });
+  $("segExp").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    [].forEach.call(this.children, function (x) { x.classList.remove("on"); });
+    b.classList.add("on"); S.filterExp = b.dataset.v; renderTable();
+  });
+
+  var saveCfgTimer = null;
+  function saveConfigSoon() {
+    clearTimeout(saveCfgTimer);
+    saveCfgTimer = setTimeout(function () {
+      var body = { out_dir: $("outDir").value.trim() };
+      api("/api/config", body).then(function (r) {
+        if (r && r.ok) S.config = r.config;
+      }).catch(function () {});
+    }, 400);
+  }
+  $("outDir").addEventListener("change", saveConfigSoon);
+
+  function doScan() {
+    var btn = $("btnRescan"), btn2 = $("btnScanEmpty");
+    btn.disabled = true; if (btn2) btn2.disabled = true;
+    var old = btn.textContent; btn.textContent = "扫描中…";
+    api("/api/scan", {}).then(function (r) {
+      if (!r || r.error || r.ok === false) throw new Error((r && r.error) || "扫描失败");
+      applyState(r);
+      toast("已刷新会话清单：" + r.count + " 个会话");
+    }).catch(function (e) { toast("扫描失败：" + e.message); })
+      .then(function () { btn.disabled = false; if (btn2) btn2.disabled = false; btn.textContent = old; });
+  }
+  $("btnRescan").onclick = doScan;
+
+  function doExport() {
+    if (!S.selected.size) { toast("请先勾选要导出的会话"); return; }
+    var ids = Array.from(S.selected);
+    var outDir = $("outDir").value.trim();
+    if (!outDir) { toast("请填写输出目录"); return; }
+    var body = { ids: ids, out_dir: outDir };
+    api("/api/export", body).then(function (r) {
+      if (!r || r.ok === false || r.error) throw new Error((r && r.error) || "启动失败");
+      S.selected.clear();
+      renderTable();
+      var jb = $("resultBox"); jb.hidden = true; jb.innerHTML = "";
+      $("btnExport").disabled = true;
+      toast("已开始导出 " + r.total + " 个会话");
+    }).catch(function (e) { toast(e.message); });
+  }
+  $("btnExport").onclick = doExport;
+  $("btnCancel").onclick = function () {
+    api("/api/cancel", {}).then(function () { toast("将在当前会话完成后停止"); }).catch(function () {});
+  };
+  $("btnKey").onclick = function () {
+    if (S.jobRunning) { toast("导出进行中，请稍后再获取密钥"); return; }
+    var btn = this, old = btn.textContent;
+    btn.disabled = true; btn.textContent = "获取中…";
+    toast("正在获取密钥（若微信在运行请先正常退出微信）…");
+    api("/api/extract-key", {}).then(function (r) {
+      if (r && r.key) renderKey(r.key);
+      if (r && r.ok) toast("密钥已就绪，请点击「重新扫描」刷新会话清单");
+      else toast((r && r.message) || "获取密钥失败");
+    }).catch(function (e) { toast("获取密钥失败：" + e.message); })
+      .then(function () { btn.disabled = false; btn.textContent = old; });
+  };
+  $("btnPickDir").onclick = function () {
+    if (!isDesktop()) return;
+    try {
+      window.pywebview.api.choose_out_dir($("outDir").value.trim()).then(function (p) {
+        if (p) { $("outDir").value = p; saveConfigSoon(); toast("输出目录已更新"); }
+      }).catch(function (e) { toast("选择目录失败：" + e.message); });
+    } catch (e) { toast("选择目录失败：" + e.message); }
+  };
+  $("btnBrowser").onclick = function () {
+    try { if (isDesktop()) window.pywebview.api.open_ui_in_browser(); } catch (e) {}
+  };
+  $("resultBox").addEventListener("click", function (e) {
+    if (!S.desktop) return;
+    var a = e.target && e.target.closest ? e.target.closest("a[target='_blank']") : null;
+    if (!a) return;
+    e.preventDefault();
+    var href = a.getAttribute("href") || "/files/index.html";
+    try { window.pywebview.api.open_archive(href); } catch (err) { window.open(href, "_blank"); }
+  });
+
+  var PHASE = {
+    idle: "空闲", starting: "准备中", export: "导出中", finishing: "收尾中",
+    done: "已完成", error: "出错"
+  };
+  var ROW_STATUS = { done: "完成", skip: "跳过", error: "失败" };
+
+  function renderJob(job) {
+    if (!job) return;
+    S.job = job;
+    var running = !!job.running;
+    S.jobRunning = running;
+    var phase = job.phase || "idle";
+    var phaseText = PHASE[phase] || phase;
+    $("phaseTag").textContent = phaseText;
+    var bar = $("bar");
+    var total = job.total || 0, done = job.done || 0;
+    var indet = running && (!total || phase === "starting" || phase === "finishing") && phase !== "export";
+    bar.classList.toggle("indet", indet);
+    bar.firstElementChild.style.width = indet ? "" : (total ? Math.min(100, Math.round(done * 100 / total)) + "%" : (phase === "done" ? "100%" : "0%"));
+    if (running) {
+      $("curText").textContent = phase === "export" ? (job.current ? "正在导出：" + job.current : "准备中…") : phaseText + "…";
+      $("cntText").textContent = done + " / " + total;
+    } else if (phase === "done") {
+      $("curText").textContent = job.finished_at ? "完成于 " + job.finished_at : "已完成";
+      $("cntText").textContent = done + " / " + total;
+    } else if (phase === "error") {
+      $("curText").textContent = "出错：" + (job.error || "");
+      $("cntText").textContent = done + " / " + total;
+    } else {
+      $("curText").textContent = "尚未开始";
+      $("cntText").textContent = "0 / 0";
+    }
+    var log = job.log || [];
+    var lb = $("logBox");
+    lb.textContent = log.length ? log.join("\n") : (running ? "启动中…" : "等待任务…");
+    if (log.length) lb.scrollTop = lb.scrollHeight;
+    $("btnCancel").disabled = !running;
+    $("btnRescan").disabled = running;
+    $("btnExport").disabled = running || S.selected.size === 0;
+
+    // 结果
+    var rb = $("resultBox");
+    if (!running && (phase === "done" || phase === "error") && (job.result || job.error)) {
+      var h = [];
+      if (job.error) h.push('<div class="banner err">导出出错：' + esc(job.error) + '</div>');
+      var r = job.result;
+      if (r) {
+        var gt = r.gaps_totals || {};
+        h.push('<div class="sum">' +
+          '<span class="k">已归档会话</span><span class="v">' + r.sessions + ' / ' + r.requested + '</span>' +
+          '<span class="k">文件数</span><span class="v">' + (r.files || 0) + '</span>' +
+          '<span class="k">本次写入</span><span class="v">' + fmtBytes(r.written_bytes) + '</span>' +
+          '<span class="k">缺口</span><span class="v">缩略图 ' + (gt.thumb_only_images || 0) + ' · 缺文件 ' + (gt.missing_files || 0) + ' · 缺语音 ' + (gt.missing_voices || 0) + ' · 缺视频 ' + (gt.missing_videos != null ? gt.missing_videos : (gt.videos_metadata_only || 0)) + ' · 视频不完整 ' + (gt.incomplete_videos || 0) + ' · 缺表情 ' + (gt.missing_emojis || 0) + '</span>' +
+          '</div>');
+        var failed = r.failed || {};
+        var fkeys = Object.keys(failed);
+        if (fkeys.length) {
+          h.push('<div class="banner err">失败 ' + fkeys.length + ' 个会话（再次导出会续跑补齐）：<br>' +
+            fkeys.map(function (k) { return esc(failed[k].idx + " " + failed[k].name + "：" + failed[k].error); }).join("<br>") + '</div>');
+        }
+        if ((gt.thumb_only_images || 0) + (gt.missing_files || 0) + (gt.missing_voices || 0) + (gt.missing_videos != null ? gt.missing_videos : (gt.videos_metadata_only || 0)) + (gt.incomplete_videos || 0) + (gt.missing_emojis || 0) > 0) {
+          h.push('<div class="banner warn">部分图片/文件/语音/视频本机没有原件或未下载完整，明细见 gaps.md。在电脑微信里点开对应消息触发下载后可重新导出补齐。</div>');
+        }
+        var base = "/files/";
+        h.push('<div class="links">' +
+          '<a href="' + base + 'index.html" target="_blank">打开归档首页</a>' +
+          '<a href="' + base + 'gaps.md" target="_blank">缺口报告 gaps.md</a>' +
+          '<a href="' + base + 'README.md" target="_blank">说明 README</a>' +
+          '</div>');
+        h.push('<div class="hint mono">输出目录：' + esc(r.out_dir || job.out_dir || "") + '</div>');
+      }
+      // 最近完成/失败行
+      var rows = (job.rows || []).slice(-12).reverse();
+      if (rows.length) {
+        h.push('<div class="hint">最近处理（新→旧）：<br>' + rows.map(function (x) {
+          return esc(x.idx + " " + x.name) + ' · ' + (ROW_STATUS[x.status] || x.status) +
+            (x.messages != null ? " · " + x.messages + " 条" : "") + (x.error ? " · " + esc(x.error) : "");
+        }).join("<br>") + '</div>');
+      }
+      rb.innerHTML = h.join("");
+      rb.hidden = !h.length;
+    } else if (running) {
+      rb.hidden = true; rb.innerHTML = "";
+    }
+
+    // 任务结束：刷新已导出信息
+    if (!running && phase === "done") {
+      if (S.lastFinishedAt !== job.finished_at) {
+        S.lastFinishedAt = job.finished_at;
+        refreshExported();
+      }
+    }
+  }
+
+  function refreshExported() {
+    api("/api/state").then(function (doc) {
+      if (!doc || doc.error) return;
+      S.exported = doc.exported || { cids: [] };
+      rebuildExported();
+      renderMeta();
+      renderTable();
+    }).catch(function () {});
+  }
+
+  function poll() {
+    api("/api/job").then(function (j) {
+      if (j && !j.error) {
+        var was = S.jobRunning;
+        S.jobRunning = !!j.running;
+        renderJob(j);
+        if (was && !j.running) {
+          // 刚结束，刷新导出状态
+          if (j.phase === "done" && S.lastFinishedAt !== j.finished_at) {
+            S.lastFinishedAt = j.finished_at; refreshExported();
+          }
+        }
+      }
+    }).catch(function () {}).then(function () {
+      setTimeout(poll, 1200);
+    });
+  }
+
+  // 初始加载
+  initDesktop();
+  api("/api/state").then(function (doc) {
+    if (doc && doc.error) { toast("加载失败：" + doc.error); return; }
+    S.lastFinishedAt = (doc.job && doc.job.finished_at) || null;
+    applyState(doc);
+    S.jobRunning = !!(doc.job && doc.job.running);
+    if (S.jobRunning) poll(); else setTimeout(poll, 1200);
+  }).catch(function (e) {
+    $("meta").textContent = "加载失败：" + e.message;
+  });
+})();
+</script>
+</body>
+</html>

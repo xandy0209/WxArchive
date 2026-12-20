@@ -1,0 +1,31 @@
+# Python / 构建产物
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+*.spec.bak
+
+# 本机配置 / 密钥 / 会话清单 / 导出数据（绝不入库）
+wxarchive_config.json
+secrets/
+*.key
+sessions.json
+sessions.csv
+session_list_*.csv
+session_list_*.html
+export_2026-12-19/
+exports/
+venv/
+.venv/
+
+# 打包中间产物
+packaging/AppIcon.iconset/
+packaging/AppIcon-1024.miora
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

@@ -1,0 +1,178 @@
+"""命令行入口：wechat-export scan | export | web | config | app | keyrun"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+from . import __version__, config as cfgmod, core, runtime, scan as scanmod
+
+
+def _log(msg):
+    print("[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
+
+
+def _parse_ids(spec, sessions):
+    by_idx = {str(s["idx"]): s for s in sessions}
+    picked = []
+    seen = set()
+    for part in str(spec).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            try:
+                rng = range(int(a), int(b) + 1)
+            except ValueError:
+                raise SystemExit("无效序号范围: %s" % part)
+        else:
+            try:
+                rng = [int(part)]
+            except ValueError:
+                raise SystemExit("无效序号: %s" % part)
+        for i in rng:
+            k = str(i)
+            if k in by_idx and k not in seen:
+                seen.add(k)
+                picked.append((k, by_idx[k]["name"], by_idx[k]["cid"]))
+    return picked
+
+
+def _ensure_sessions(log=_log, force=False):
+    doc = scanmod.load_sessions()
+    if force or not doc.get("sessions"):
+        doc = scanmod.scan(log=log)
+    return doc["sessions"]
+
+
+def cmd_scan(args):
+    doc = scanmod.scan(log=_log)
+    print("会话清单: %s / %s" % (scanmod.SESSIONS_JSON, scanmod.SESSIONS_CSV))
+    print("共 %d 个会话，%d 条消息" % (doc["count"], sum(s["messages"] for s in doc["sessions"])))
+    return 0
+
+
+def cmd_export(args):
+    cfg = cfgmod.load_config()
+    out_dir = Path(args.out or cfg["out_dir"]).expanduser().resolve()
+    sessions = _ensure_sessions()
+    if args.all:
+        convs = [(str(s["idx"]), s["name"], s["cid"]) for s in sessions]
+    elif args.pick:
+        convs = _parse_ids(args.pick, sessions)
+        if not convs:
+            raise SystemExit("--pick 没有匹配到任何会话")
+    else:
+        raise SystemExit("请指定导出范围：--all 或 --pick 1,3,5-8")
+    log_path = Path(str(out_dir) + ".log")
+
+    def log(msg):
+        line = "[%s] %s" % (time.strftime("%H:%M:%S"), msg)
+        print(line, flush=True)
+        try:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+
+    def progress(ev):
+        if ev.get("type") == "session" and ev.get("event") == "start":
+            log("开始 %s %s（%d/%d）" % (ev.get("idx"), ev.get("name"), ev.get("done", 0) + 1, ev.get("total")))
+        elif ev.get("type") == "stage":
+            log("阶段: %s" % ev.get("stage"))
+
+    log("导出 %d 个会话 -> %s（%s）" % (len(convs), out_dir, "续跑" if not args.force else "全新"))
+    summary = core.export_convs(convs, out_dir, resume=not args.force, log=log, progress=progress)
+    print("\n完成: %d 个会话, %d 个文件, 写入 %.1f MB" % (
+        summary["sessions"], summary["files"], summary["written_bytes"] / 1048576.0))
+    gt = summary.get("gaps_totals") or {}
+    print("缺口: 仅缩略图图片 %d、缺原件文件 %d、缺语音 %d、缺视频原件 %d、视频文件不完整 %d、缺表情 %d（详见 gaps.md）" % (
+        gt.get("thumb_only_images", 0), gt.get("missing_files", 0),
+        gt.get("missing_voices", 0),
+        gt.get("missing_videos", gt.get("videos_metadata_only", 0)),
+        gt.get("incomplete_videos", 0), gt.get("missing_emojis", 0)))
+    if summary.get("failed"):
+        print("失败 %d 个会话（可重跑续跑补齐）：" % len(summary["failed"]))
+        for k, v in summary["failed"].items():
+            print("  - %s %s: %s" % (v.get("idx"), v.get("name"), v.get("error")))
+    print("归档入口: %s" % (out_dir / "index.html"))
+    return 0
+
+
+def cmd_web(args):
+    from . import web as webmod
+    cfg = cfgmod.load_config()
+    port = args.port or cfg.get("port") or 8765
+    webmod.serve(port=port, open_browser=not args.no_open)
+    return 0
+
+
+def cmd_app(args):
+    from . import desktop
+    return desktop.main()
+
+
+def cmd_keyrun(args):
+    from . import keytool
+    return keytool.keyrun_main(args.ck_args)
+
+
+def cmd_config(args):
+    cfg = cfgmod.load_config()
+    changed = False
+    if args.out:
+        cfg["out_dir"] = str(Path(args.out).expanduser().resolve())
+        changed = True
+    if args.port:
+        cfg["port"] = int(args.port)
+        changed = True
+    if changed:
+        cfgmod.save_config(cfg)
+        print("已保存配置: %s" % cfgmod.CONFIG_PATH)
+    print(json.dumps(cfg, ensure_ascii=False, indent=2))
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="wechat-export",
+        description="微信聊天记录只读导出工具（CLI + 本地 Web）")
+    p.add_argument("--version", action="version", version="wechat-export " + __version__)
+    sub = p.add_subparsers(dest="cmd")
+
+    sp = sub.add_parser("scan", help="扫描全部会话生成清单（sessions.json / sessions.csv）")
+    sp.set_defaults(func=cmd_scan)
+
+    ep = sub.add_parser("export", help="导出会话（--all 或 --pick）")
+    ep.add_argument("--all", action="store_true", help="导出清单内全部会话")
+    ep.add_argument("--pick", help="按清单序号导出，如 1,3,5-8")
+    ep.add_argument("--out", help="输出目录（默认取配置）")
+    ep.add_argument("--force", action="store_true", help="清空输出目录后全新导出（默认续跑：跳过已导出）")
+    ep.set_defaults(func=cmd_export)
+
+    wp = sub.add_parser("web", help="启动本地 Web 界面（勾选会话 / 看进度）")
+    wp.add_argument("--port", type=int, default=0, help="端口（默认 8765）")
+    wp.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
+    wp.set_defaults(func=cmd_web)
+
+    cp = sub.add_parser("config", help="查看 / 修改配置")
+    cp.add_argument("--out", help="默认输出目录")
+    cp.add_argument("--port", type=int, help="Web 端口")
+    cp.set_defaults(func=cmd_config)
+
+    ap = sub.add_parser("app", help="启动桌面窗口（打包后的 .app 双击默认行为）")
+    ap.set_defaults(func=cmd_app)
+
+    kp = sub.add_parser("keyrun", help="增强：调用 chatlog-keeper（如 keyrun extract-key --source wechat --method active --data-root <xwechat_files>）")
+    kp.add_argument("ck_args", nargs=argparse.REMAINDER)
+    kp.set_defaults(func=cmd_keyrun)
+
+    args = p.parse_args(argv)
+    if not getattr(args, "func", None):
+        if runtime.FROZEN and argv is None:
+            # 双击 .app 启动（无子命令）→ 直接进桌面窗口
+            return cmd_app(args)
+        p.print_help()
+        return 0
+    return args.func(args) or 0

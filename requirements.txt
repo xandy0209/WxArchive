@@ -1,0 +1,6 @@
+# 运行时依赖（源码模式：scan / export / web）
+pycryptodome>=3.20
+zstandard>=0.22
+
+# 桌面窗口（macOS；会自动安装 pyobjc）
+pywebview>=5.0; sys_platform == "darwin"
