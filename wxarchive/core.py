@@ -784,6 +784,114 @@ def parse_link(body=None):
             "source_username": su, "thumb_md5": tmd5}
 
 
+LOC_FIELDS = (
+    ("poiname", "poiname"), ("label", "label"), ("x", "lat"), ("y", "lng"),
+    ("scale", "scale"), ("poiid", "poiid"),
+    ("poiCategoryTips", "category"), ("poiBusinessHour", "hours"),
+    ("poiPhone", "phone"), ("poiPriceTips", "price"),
+    ("buildingId", "building"), ("floorName", "floor"),
+    ("cityname", "city"), ("adcode", "adcode"),
+)
+
+
+def parse_location(src):
+    """解析 type=48 位置消息的 <location .../>。
+
+    微信 XML 属性：x=纬度、y=经度、poiname 地点名、label 地址摘要、
+    poiCategoryTips 分类（"a:b:c"）、poiBusinessHour 营业时间、poiPhone 电话、
+    poiPriceTips 人均、poiid、scale、buildingId、floorName、cityname、adcode。
+    返回 dict（仅保留非空字段；x/y 归一化为 lat/lng，分类的 ":" 转 " · "）或 None。
+    """
+    m = re.search(r"<location\b([^>]*?)/?>", src or "", re.S)
+    if not m:
+        return None
+    raw_attrs = {}
+    for am in re.finditer(r"""([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+                          m.group(1)):
+        val = am.group(2) if am.group(2) is not None else am.group(3)
+        raw_attrs[am.group(1)] = _html.unescape(val or "").strip()
+    loc = {}
+    for src_key, key in LOC_FIELDS:
+        v = raw_attrs.get(src_key, "")
+        if v:
+            loc[key] = v
+    if "category" in loc:
+        loc["category"] = " · ".join(p for p in loc["category"].split(":") if p)
+    if not loc.get("poiname") and not loc.get("label") and not (loc.get("lat") and loc.get("lng")):
+        return None
+    return loc
+
+
+LOC_MAP_SVG = (
+    '<svg class="loc-mapimg" viewBox="0 0 72 72" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    '<rect width="72" height="72" fill="#e8efe6"/>'
+    '<path d="M0 49 L72 37" stroke="#fff" stroke-width="7" fill="none"/>'
+    '<path d="M23 0 L35 72" stroke="#fff" stroke-width="5" fill="none"/>'
+    '<path d="M0 21 L72 13" stroke="#fff" stroke-width="3" fill="none"/>'
+    '<rect x="42" y="43" width="20" height="12" rx="2" fill="#d3e2cd"/>'
+    '<rect x="7" y="3" width="11" height="11" rx="2" fill="#d3e2cd"/>'
+    '<path d="M36 18c-5.7 0-10.3 4.6-10.3 10.2 0 7.6 10.3 17.8 10.3 17.8s10.3-10.2 10.3-17.8'
+    'C46.3 22.6 41.7 18 36 18z" fill="#ea4c3c"/>'
+    '<circle cx="36" cy="28.2" r="3.7" fill="#fff"/>'
+    '</svg>'
+)
+
+
+def render_location_bubble(loc):
+    """位置消息渲染为微信风格卡片：地点名 / 地址 / 分类、营业、电话等标签 / 示意图 / 坐标。"""
+    title = loc.get("poiname") or loc.get("label") or "位置"
+    addr = loc.get("label") or ""
+    if addr == title:
+        addr = ""
+    metas = []
+    if loc.get("category"):
+        metas.append(esc(loc["category"]))
+    if loc.get("hours"):
+        metas.append("营业 " + esc(loc["hours"]))
+    if loc.get("phone"):
+        metas.append("电话 " + esc(loc["phone"]))
+    price = loc.get("price") or ""
+    if price:
+        try:
+            pf = float(price)
+            if pf > 0:
+                metas.append("人均 ¥%g" % pf)
+        except Exception:
+            pass
+    if loc.get("floor") or loc.get("building"):
+        bf = " ".join(x for x in (loc.get("building"), loc.get("floor")) if x)
+        metas.append("位置 " + esc(bf))
+    meta_html = ""
+    if metas:
+        meta_html = '<div class="loc-meta">%s</div>' % "".join(
+            '<span class="loc-tag">%s</span>' % t for t in metas)
+    lat, lng = loc.get("lat") or "", loc.get("lng") or ""
+    has_coord = False
+    if lat and lng:
+        try:
+            float(lat)
+            float(lng)
+            has_coord = True
+        except Exception:
+            has_coord = False
+    map_html = LOC_MAP_SVG if has_coord else ""
+    foot = ""
+    if lat and lng:
+        coord = "%s, %s" % (lat, lng)
+        if has_coord:
+            link = ('<a class="loc-open" href="https://uri.amap.com/marker?position=%s,%s'
+                    '&amp;name=%s&amp;coordinate=gaode&amp;callnative=0" target="_blank" '
+                    'rel="noopener noreferrer" title="在网页地图中按该坐标查看（需联网）">地图 ↗</a>'
+                    % (esc(lng), esc(lat), esc(title)))
+        else:
+            link = ""
+        foot = '<div class="loc-foot"><span>坐标 %s</span>%s</div>' % (esc(coord), link)
+    return ('<div class="bubble loc"><div class="loc-main"><div class="loc-txt">'
+            '<div class="loc-title">%s</div>%s%s</div>%s</div>%s</div>'
+            % (esc(title), ('<div class="loc-addr">%s</div>' % esc(addr)) if addr else "",
+               meta_html, map_html, foot))
+
+
 def find_link_thumb(conv_hash, ct):
     """链接/分享卡片的本地缩略图：
     cache/<YYYY-MM>/Message/<md5(cid)>/Thumb/<local_id>_<create_time>_thumb.jpg（明文 JPEG）。"""
@@ -939,6 +1047,17 @@ main{max-width:920px;margin:0 auto;padding:16px 14px 60px}
 .m .bubble.link .lk-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:6px}
 .m .bubble.link .lk-src{color:#9a9a9a;font-size:11.5px;line-height:1.4;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .m .bubble.link .lk-thumb{width:44px;height:44px;border-radius:4px;object-fit:cover;flex:none;background:#f2f2f2;display:block}
+.m .bubble.loc,.m.self .bubble.loc{padding:0;background:#fff;width:300px;max-width:100%%;overflow:hidden}
+.m .bubble.loc .loc-main{display:flex;gap:10px;align-items:flex-start;padding:10px 11px 9px}
+.m .bubble.loc .loc-txt{flex:1;min-width:0}
+.m .bubble.loc .loc-title{font-weight:600;font-size:14px;line-height:1.42;color:#191919;word-break:break-word}
+.m .bubble.loc .loc-addr{font-size:12px;line-height:1.45;color:#8a8a8a;margin-top:2px;word-break:break-word}
+.m .bubble.loc .loc-meta{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.m .bubble.loc .loc-tag{font-size:11px;line-height:1.5;color:#6f6f6f;background:#f3f3f3;border-radius:4px;padding:0 5px;white-space:normal;word-break:break-word}
+.m .bubble.loc .loc-mapimg{width:64px;height:64px;flex:none;border-radius:6px;display:block;border:1px solid rgba(0,0,0,.05)}
+.m .bubble.loc .loc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 11px 7px;border-top:1px solid rgba(0,0,0,.06);font-size:11px;color:#9a9a9a}
+.m .bubble.loc .loc-open{color:#576b95;text-decoration:none;white-space:nowrap}
+.m .bubble.loc .loc-open:hover{text-decoration:underline}
 .mcap{font-size:11px;color:#999;padding:2px 4px 0}
 .m .bubble.voice{display:flex;align-items:center;gap:8px;padding:6px 10px;flex-wrap:wrap}
 .m .bubble.voice audio{height:34px;max-width:250px;display:block}
@@ -956,6 +1075,8 @@ main{max-width:920px;margin:0 auto;padding:16px 14px 60px}
 .m .bubble.q .quote .qjump{float:right;font-weight:400;font-size:11px;color:#576b95;margin-left:8px}
 .m .bubble.q .quote .qmiss{float:right;font-weight:400;font-size:11px;color:#aaa;margin-left:8px}
 .m.flash{box-shadow:0 0 0 3px #07c160,0 0 18px rgba(7,193,96,.4);border-radius:8px;transition:box-shadow .3s}
+.m.hit .bubble{outline:2px solid #f2b632;outline-offset:1px;border-radius:8px}
+.m.hitcur .bubble{outline-color:#07c160;box-shadow:0 0 0 4px rgba(7,193,96,.18)}
 .m .bubble.q .quote .qsum{white-space:normal;word-break:break-word}
 .m .bubble.q .quote img.qthumb{display:block;max-width:110px;max-height:110px;border-radius:4px;margin-top:4px;cursor:zoom-in}
 .m .bubble.q .qtext{white-space:normal;word-break:break-word}
@@ -997,14 +1118,40 @@ footer{max-width:920px;margin:0 auto;padding:0 14px 40px;color:#8a8a8a;font-size
   }
   var q=document.getElementById('q'), cnt=document.getElementById('cnt');
   var items=[].slice.call(document.querySelectorAll('.m'));
+  // 搜索只定位高亮、不过滤消息：全部消息保持可见，便于查看命中处上下文
+  var hits=[], hitIdx=-1;
+  function clearHits(){
+    items.forEach(function(el){ el.classList.remove('hit','hitcur'); });
+    hits=[]; hitIdx=-1;
+  }
+  function gotoHit(i){
+    if(!hits.length) return;
+    if(hitIdx>=0 && hits[hitIdx]) hits[hitIdx].classList.remove('hitcur');
+    hitIdx=(i+hits.length)%%hits.length;
+    var el=hits[hitIdx];
+    el.classList.add('hitcur');
+    el.scrollIntoView({behavior:'smooth',block:'center'});
+  }
   q.addEventListener('input',function(){
-    var v=q.value.trim().toLowerCase(), n=0;
+    var v=q.value.trim().toLowerCase();
+    clearHits();
+    if(!v){ cnt.textContent = items.length+' 条'; return; }
     items.forEach(function(el){
-      var ok=!v || el.textContent.toLowerCase().indexOf(v)>=0;
-      el.style.display = ok ? '' : 'none';
-      if(ok) n++;
+      if(el.textContent.toLowerCase().indexOf(v)>=0){
+        el.classList.add('hit'); hits.push(el);
+      }
     });
-    cnt.textContent = v ? (n+' / '+items.length+' 条') : (items.length+' 条');
+    if(!hits.length){ cnt.textContent='命中 0 条'; return; }
+    gotoHit(0);
+    cnt.textContent = '命中 '+hits.length+' 条'+(hits.length>1?' · 回车跳下一条':'');
+  });
+  q.addEventListener('keydown',function(e){
+    if(e.key==='Enter'){
+      if(hits.length>1){ e.preventDefault(); gotoHit(hitIdx+1); }
+      else if(hits.length===1){ e.preventDefault(); gotoHit(0); }
+    } else if(e.key==='Escape'){
+      q.value=''; q.dispatchEvent(new Event('input'));
+    }
   });
   document.addEventListener('click',function(e){
     var b=e.target.closest ? e.target.closest('.rawbtn') : null;
@@ -1066,7 +1213,7 @@ def new_stat():
             "videos_exported": 0, "videos_incomplete": 0, "videos_thumb_only": 0,
             "videos_missing": 0, "emojis_exported": 0, "emojis_missing": 0,
             "forwards": 0, "text_emojis": 0,
-            "links": 0, "link_thumbs": 0, "forward_images": 0}
+            "links": 0, "link_thumbs": 0, "forward_images": 0, "location": 0}
 
 
 def export_one(conv, out_dir, ctx, export_date):
@@ -1288,6 +1435,7 @@ def export_one(conv, out_dir, ctx, export_date):
         quote = None
         forward = None
         link = None
+        location = None
 
         kind = KIND_BY_TYPE.get(typ, "other")
         subtype = ""
@@ -1557,6 +1705,13 @@ def export_one(conv, out_dir, ctx, export_date):
                 gaps["missing_emojis"].append(
                     {"seq": seq, "time": ts_str(ct), "sender": sender_name,
                      "md5": emd5, "reason": "表情缓存不在本机"})
+        elif kind == "location":
+            stat["location"] += 1
+            location = parse_location(body) or parse_location(raw)
+            if location:
+                display = "[位置: %s]" % (location.get("poiname") or location.get("label") or "")
+            else:
+                display = w._extract_wechat_xml(body, typ) or "[位置]"
         elif kind == "system":
             stat["system"] += 1
             display = w._extract_wechat_xml(raw, typ) or "[系统消息]"
@@ -1686,6 +1841,8 @@ def export_one(conv, out_dir, ctx, export_date):
             msg["forward"] = forward
         if link:
             msg["link"] = link
+        if location:
+            msg["location"] = location
         if raw and raw != display:
             msg["raw"] = raw
         messages.append(msg)
@@ -1766,6 +1923,8 @@ def export_one(conv, out_dir, ctx, export_date):
                       '<img src="%s" alt="视频预览" loading="lazy"></a>'
                       '<div class="mcap">视频 · 原件不在本机（仅预览图）</div></div>'
                       % (esc(media["poster"]), esc(media["poster"])))
+        elif location and kind == "location":
+            bubble = render_location_bubble(location)
         elif link:
             lurl = link.get("url") or ""
             safe_url = lurl if LINK_URL_RE.match(lurl) else ""
@@ -1856,14 +2015,14 @@ def export_one(conv, out_dir, ctx, export_date):
             html_parts[-1] = html_parts[-1].replace("</div><div class=\"bubble", rawbtn + "</div><div class=\"bubble", 1)
 
     kind_label = "群聊" if cid.endswith("@chatroom") else "单聊"
-    subtitle = ("%s · %d 条消息 · %s ~ %s · 图片 %d（可看 %d）· 语音 %d（可听 %d）· 视频 %d（可看 %d）· 表情 %d（可看 %d）· 文本表情 %d 处 · 合并转发 %d（内层图片 %d）· 链接 %d（缩略图 %d）· 文件 %d · 导出 %s"
+    subtitle = ("%s · %d 条消息 · %s ~ %s · 图片 %d（可看 %d）· 语音 %d（可听 %d）· 视频 %d（可看 %d）· 表情 %d（可看 %d）· 文本表情 %d 处 · 合并转发 %d（内层图片 %d）· 链接 %d（缩略图 %d）· 位置 %d · 文件 %d · 导出 %s"
                 % (kind_label, len(messages), ts_str(first_ts), ts_str(last_ts),
                    stat["image"], stat["images_decoded"], stat["voice"],
                    stat["voices_exported"], stat["video"], stat["videos_exported"],
                    stat["emoji"], stat["emojis_exported"], stat.get("text_emojis", 0),
                    stat.get("forwards", 0), stat.get("forward_images", 0),
                    stat.get("links", 0), stat.get("link_thumbs", 0),
-                   stat["file"], export_date))
+                   stat.get("location", 0), stat["file"], export_date))
     page = html_page(conv_name, subtitle, "\n".join(html_parts))
     (sdir / "chat.html").write_text(page, encoding="utf-8")
     (sdir / "media" / "files_web" / "_files_index.tsv").write_text(
@@ -2020,6 +2179,7 @@ h1{font-size:20px;margin:0 0 6px}
               "- `media/wxemoji/`：文本消息里的微信内置小黄脸表情（`[微笑]`/`[抱拳]`/`[OK]` 等标记）还原成的 128×128 PNG（`e_<hash8>.png`，来源 `wxarchive/assets/wxemoji/`，github.com/LinYanZhi/wechat-emoji）；`messages.json` 的 `text` 仍保留原始 `[名称]` 文本。",
               "- 合并转发（appmsg type=19）：解析 `recorditem` 内层记录为本页可展开卡片（发送人/时间/内容/图片），`messages.json` 的 `forward` 字段保存解析结果；内层图片从 `msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>[_t]`（V2 加密）解密到 `media/forward/fwd_<seq>_<项序号>.jpg`（原图）与 `*_t.jpg`（缩略图），页面直接显示缩略图、点击看原图；本机无缓存时仍显示 `[图片]` 摘要。内层语音/视频原件不在本机，仅展示摘要。",
               "- 链接/分享卡片（appmsg type=5）：解析 title/des/url/sourcedisplayname，页面渲染为卡片（标题、摘要、来源、缩略图，点击新标签打开链接）；缩略图取 `cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg` 复制到 `media/links/link_<seq>_<md5前8>.jpg`；`messages.json` 的 `link` 字段保存解析结果。",
+              "- 位置消息（type=48）：解析 `<location x y label poiname poiCategoryTips poiBusinessHour poiPhone poiPriceTips .../>`，页面渲染为位置卡片（地点名、地址、分类/营业时间/电话/人均等标签、离线示意图、坐标及「地图 ↗」外链）；`messages.json` 的 `location` 字段保存解析结果（x=纬度 lat、y=经度 lng）。",
               "- `media/files/`：聊天中发送的原始文件（保留中文原名）。",
               "- `media/files_web/`：原件的 ASCII 硬链接别名（页面下载用）；`_files_index.tsv` 记录映射。",
               "- `manifest.json` / `manifest.sha256`：导出文件哈希及来源路径。",
@@ -2072,6 +2232,7 @@ h1{font-size:20px;margin:0 0 6px}
             "text_emoji: 文本里的 [微笑]/[抱拳]/[OK] 等是微信内置小黄脸表情标记，导出时映射为 wxarchive/assets/wxemoji/<名称>.png（128x128，来自 github.com/LinYanZhi/wechat-emoji）并复制到 media/wxemoji/e_<hash8>.png；messages.json 的 text 保留原始 [名称] 文本",
             "forward: 合并转发（appmsg type=19）解析 recorditem 内层 XML：datalist/dataitem 的 datatype 1文本 2图片 3语音 4视频 5链接 6位置 8文件，页面渲染为可展开卡片；内层图片解密自 msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>（原图）与 <项序号>_t（缩略图）（V2 加密，解密后大小 = 声明 datasize/thumbsize），按文件序号⊆图片项下标且同月/尺寸匹配确定归属；内层语音/视频原件不在本机、仅展示摘要；messages.json 的 forward 字段保存解析结果（图片项含 image.thumb/image.full）",
             "link: 链接/分享卡片（appmsg type=5）解析 title/des/url/sourcedisplayname 渲染为卡片；缩略图取 cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg（明文 JPEG）复制到 media/links/；messages.json 的 link 字段保存解析结果",
+            "location: 位置消息（type=48）解析 <location .../> 渲染为卡片（poiname/label/poiCategoryTips/poiBusinessHour/poiPhone/poiPriceTips 等），页面离线示意图 + 坐标 + 地图外链；messages.json 的 location 字段保存解析结果（x=纬度 lat、y=经度 lng）",
         ],
     }
     (out_dir / "manifest.json").write_text(
