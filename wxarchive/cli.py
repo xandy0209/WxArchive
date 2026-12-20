@@ -90,7 +90,8 @@ def cmd_export(args):
     if months:
         log("备份年月：%s（仅导出所选年月内的消息）" % core.month_filter_label(months))
     summary = core.export_convs(convs, out_dir, resume=not args.force, log=log, progress=progress, months=months)
-    print("\n完成: %d 个会话, %d 个文件, 写入 %.1f MB" % (
+    print("\n完成: 本次导出 %d 个（请求 %d），归档共 %d 个会话, %d 个文件, 写入 %.1f MB" % (
+        summary.get("run_completed", summary["sessions"]), summary.get("requested", summary["sessions"]),
         summary["sessions"], summary["files"], summary["written_bytes"] / 1048576.0))
     if summary.get("month_filter"):
         print("备份年月: %s（跳过所选年月无消息的会话 %d 个）" % (

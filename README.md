@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20arm64-111111">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.4-07C160">
+  <img alt="version" src="https://img.shields.io/badge/version-1.0.5-07C160">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB">
   <img alt="license" src="https://img.shields.io/badge/license-personal%20use%20only-6b7280">
 </p>
@@ -31,7 +31,7 @@
   - `manifest.json` / `manifest.sha256` 校验清单，可逐文件核对；
   - `gaps.md` 缺口报告（仅缩略图、缺原件文件、缺语音、视频不完整、缺表情等）；
   - 归档目录自带 `README.md` 说明数据来源与字段含义。
-- **省心**：断点续跑（再次导出自动跳过已导出会话，只补新增/失败项）、可随时取消、界面标记已导出会话。
+- **省心**：断点续跑（再次导出自动跳过已导出会话，只补新增/失败项）、可随时取消、界面标记已导出会话；**分批 / 补导只更新本次涉及的会话，归档首页、README、缺口报告与校验清单始终汇总该输出目录内全部已导出会话**（结果区区分「已归档会话总数」与「本次完成数」）。
 - **两种形态**：
   - **桌面 App**：`WxArchive.app`，原生窗口（pywebview），自带预编译辅助程序，无需 Python / Xcode；
   - **CLI + 本地 Web**：`wxarchive.sh`，适合脚本化或排障，`--help` 查看全部子命令。
@@ -39,7 +39,7 @@
 
 ## 下载安装（macOS 桌面版）
 
-1. 在 [Releases](../../releases) 下载 `WxArchive-1.0.4-macOS-arm64.zip` 并解压；
+1. 在 [Releases](../../releases) 下载 `WxArchive-1.0.5-macOS-arm64.zip` 并解压；
 2. 把 `WxArchive.app` 拖到「应用程序」；
 3. 本应用为本地 ad-hoc 签名、未经 Apple 公证。首次打开若提示「无法验证开发者 / 已损坏」：
    - 访达中右键 `WxArchive.app` → 打开 → 再点「打开」；或

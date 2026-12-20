@@ -2630,6 +2630,7 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
         ctx.emoji_idx = load_emoji_index()
 
         skipped_no_msg = []
+        done_now = 0
         for i, conv in enumerate(convs):
             idx, conv_name, cid = conv
             dname = conv_dir_name(idx, conv_name)
@@ -2686,6 +2687,7 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
             state["failed"].pop(dname, None)
             state["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
             _atomic_json(state_path, state)
+            done_now += 1
             written_total += written
             log("完成 %s %s：%d 条（图 %d/语音 %d/文件 %d/视频 %d）" % (
                 idx, conv_name, record["messages"], record["stat"]["image"],
@@ -2694,14 +2696,24 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
                       "messages": record["messages"], "stat": record["stat"],
                       "done": i + 1, "total": total})
 
-        # 汇总本次涉及（或续跑保留）的会话，按 convs 顺序
+        # 汇总 out_dir 中全部已导出会话（续跑 / 分批补导时，之前已导出的会话也要保留在
+        # 首页 index.html、README、gaps 与 manifest 里），按会话序号升序
+        def _arch_idx_key(dname):
+            rec = state["sessions"].get(dname) or {}
+            try:
+                return (0, int(str(rec.get("idx", ""))), dname)
+            except (TypeError, ValueError):
+                return (1, 0, dname)
+
         sessions = []
         media_all = []
-        for dname in order_dirs:
+        for dname in sorted(list(state["sessions"].keys()), key=_arch_idx_key):
             rec = state["sessions"].get(dname)
             if not rec:
                 continue
             sid = out_dir / dname
+            if not (sid / "messages.json").exists():
+                continue
             mm = sid / "media_manifest.json"
             if mm.exists():
                 try:
@@ -2719,6 +2731,7 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
         state["last_run"] = {
             "finished_at": state["updated_at"],
             "requested": total,
+            "run_completed": done_now,
             "exported": len(sessions),
             "month_filter": months,
             "skipped_no_messages": len(skipped_no_msg),
@@ -2741,6 +2754,7 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
             "out_dir": str(out_dir),
             "sessions": len(sessions),
             "requested": total,
+            "run_completed": done_now,
             "month_filter": months,
             "month_filter_label": month_filter_label(months) if months else "",
             "skipped_no_messages": len(skipped_no_msg),

@@ -803,7 +803,8 @@
       if (r) {
         var gt = r.gaps_totals || {};
         h.push('<div class="sum">' +
-          '<span class="k">已归档会话</span><span class="v">' + r.sessions + ' / ' + r.requested + '</span>' +
+          '<span class="k">已归档会话</span><span class="v">' + r.sessions + ' 个</span>' +
+          '<span class="k">本次完成</span><span class="v">' + (r.run_completed != null ? r.run_completed : r.requested) + ' / ' + r.requested + '</span>' +
           '<span class="k">文件数</span><span class="v">' + (r.files || 0) + '</span>' +
           '<span class="k">本次写入</span><span class="v">' + fmtBytes(r.written_bytes) + '</span>' +
           '<span class="k">缺口</span><span class="v">缩略图 ' + (gt.thumb_only_images || 0) + ' · 缺文件 ' + (gt.missing_files || 0) + ' · 缺语音 ' + (gt.missing_voices || 0) + ' · 缺视频 ' + (gt.missing_videos != null ? gt.missing_videos : (gt.videos_metadata_only || 0)) + ' · 视频不完整 ' + (gt.incomplete_videos || 0) + ' · 缺表情 ' + (gt.missing_emojis || 0) + '</span>' +
