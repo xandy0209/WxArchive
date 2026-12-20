@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20arm64-111111">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.2-07C160">
+  <img alt="version" src="https://img.shields.io/badge/version-1.0.3-07C160">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB">
   <img alt="license" src="https://img.shields.io/badge/license-personal%20use%20only-6b7280">
 </p>
@@ -19,7 +19,7 @@
 
 - **精挑细选**：扫描全部会话生成清单（消息 / 图片 / 语音 / 视频 / 文件 / 表情数量，最早与最近消息时间），支持搜索、按群聊/单聊、已导出/未导出筛选，**列头点击排序**，自由勾选后导出。
 - **完整还原**：
-  - 文本、引用消息、链接卡片、位置卡片（地点名/地址/分类/营业时间/电话/人均/坐标）、小程序卡片（标题 + 示意封面 + 来源，附 appid/版本/pagepath 溯源元数据）、合并转发聊天记录（含内层图片解密）；
+  - 文本、引用消息、链接卡片、位置卡片（地点名/地址/分类/营业时间/电话/人均/坐标）、小程序卡片（标题 + 示意封面 + 来源，可点击打开：有对应网页版时新标签页打开，否则用微信明文 URL Scheme 调起小程序；附 appid/版本/pagepath 溯源元数据）、合并转发聊天记录（含内层图片解密）；
   - 图片：V2 加密图片自动解密，仅本机缓存缩略图的会在页面与缺口报告中标注；
   - 语音：SILK 解码为 24kHz WAV 可直接播放，同时保留原始 `.silk`；
   - 视频：原件复制、预览封面、HEVC 转码兼容，文件不完整会明确提示；
@@ -38,7 +38,7 @@
 
 ## 下载安装（macOS 桌面版）
 
-1. 在 [Releases](../../releases) 下载 `WxArchive-1.0.2-macOS-arm64.zip` 并解压；
+1. 在 [Releases](../../releases) 下载 `WxArchive-1.0.3-macOS-arm64.zip` 并解压；
 2. 把 `WxArchive.app` 拖到「应用程序」；
 3. 本应用为本地 ad-hoc 签名、未经 Apple 公证。首次打开若提示「无法验证开发者 / 已损坏」：
    - 访达中右键 `WxArchive.app` → 打开 → 再点「打开」；或

@@ -14,6 +14,7 @@ import tempfile
 import datetime
 import subprocess
 import wave
+import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -838,6 +839,34 @@ def parse_miniprogram(body=None):
         th = int(gt("cdnthumbheight") or 0)
     except Exception:
         th = 0
+    # pagepath 形如 "pages/xxx/xxx?k=v&..."：路径与 query 分开，
+    # 1) 从 query 中找可用的 H5 网页链接（如全景 url=、问卷星 checkLink=）用于浏览器打开；
+    # 2) 用 appid + path + query 拼微信官方明文 URL Scheme（weixin://dl/business/?...）拉起小程序。
+    path_part, _, query_part = (pagepath or "").partition("?")
+    web_url = ""
+    if query_part:
+        try:
+            for pk, pv in urllib.parse.parse_qsl(query_part, keep_blank_values=True):
+                if not re.match(r"^https?://", pv, re.I):
+                    continue
+                if pk.lower() in ("cover", "coverurl", "image", "img", "thumb", "icon",
+                                  "pic", "avatar", "weappiconurl"):
+                    continue
+                if re.search(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:$|[?#])",
+                             pv.split("?", 1)[0], re.I):
+                    continue
+                web_url = pv
+                break
+        except Exception:
+            web_url = ""
+    scheme = ""
+    if appid and path_part:
+        enc_path = urllib.parse.quote(path_part.lstrip("/"), safe="/")
+        scheme = "weixin://dl/business/?appid=%s&path=%s" % (
+            urllib.parse.quote(appid, safe=""), enc_path)
+        if query_part:
+            scheme += "&query=" + urllib.parse.quote(query_part, safe="")
+        scheme += "&env_version=release"
     mp = {
         "title": title,
         "source": source,
@@ -852,6 +881,8 @@ def parse_miniprogram(body=None):
         "thumb_height": th,
         "share_id": gt("shareId", wseg),
         "url": url,
+        "web_url": web_url,
+        "scheme": scheme,
     }
     return {k: v for k, v in mp.items() if v not in ("", 0, None)}
 
@@ -866,7 +897,9 @@ MP_GLYPH_SVG = (
 
 
 def render_miniprogram_bubble(mp):
-    """小程序分享卡渲染：标题 + 示意封面（卡片封面图仅存于微信客户端）+ 底部来源与「小程序」标记。"""
+    """小程序分享卡渲染：标题 + 示意封面（卡片封面图仅存于微信客户端）+ 底部来源与「小程序」标记。
+    整张卡片可点击：优先用 pagepath 中内嵌的 H5 网页链接（新标签页打开），
+    否则用 appid + pagepath 拼出的微信明文 URL Scheme（weixin://dl/business/?...）拉起小程序。"""
     title = mp.get("title") or "小程序"
     source = mp.get("source") or ""
     meta = []
@@ -877,14 +910,33 @@ def render_miniprogram_bubble(mp):
     tip = "小程序" + ((" · " + source) if source else "")
     if meta:
         tip += " · " + " · ".join(meta)
-    tip += "（离线归档：封面图仅存于微信客户端，此处为示意封面）"
+    web_url = mp.get("web_url") or ""
+    safe_web = web_url if re.match(r"^https?://", web_url, re.I) else ""
+    scheme = mp.get("scheme") or ""
+    safe_scheme = scheme if scheme.startswith("weixin://") else ""
+    if safe_web:
+        target = safe_web
+        act = "网页打开 ↗"
+        tip += " · 点击在新标签页打开对应网页（需联网）"
+    elif safe_scheme:
+        target = safe_scheme
+        act = "微信打开 ↗"
+        tip += " · 点击调用微信打开小程序"
+    else:
+        target = ""
+        act = "需在微信打开"
+        tip += "（无可用跳转链接）"
     cover = '<div class="mp-cover"><span class="mp-tile">%s</span></div>' % MP_GLYPH_SVG
     foot = ('<div class="mp-foot"><span class="mp-ico">%s</span>'
-            '<span class="mp-src">%s</span><span class="mp-label">小程序</span></div>'
-            % (MP_GLYPH_SVG, esc(source or "小程序")))
-    return ('<div class="bubble mp" title="%s">'
-            '<div class="mp-title">%s</div>%s%s</div>'
-            % (esc(tip), esc(title), cover, foot))
+            '<span class="mp-src">%s</span><span class="mp-kind">小程序</span>'
+            '<span class="mp-open">%s</span></div>'
+            % (MP_GLYPH_SVG, esc(source or "小程序"), act))
+    inner = ('<div class="mp-title">%s</div>%s%s' % (esc(title), cover, foot))
+    if target:
+        tgt = ' target="_blank" rel="noopener noreferrer"' if safe_web else ""
+        return ('<a class="bubble mp" href="%s"%s title="%s">%s</a>'
+                % (esc(target), tgt, esc(tip), inner))
+    return '<div class="bubble mp" title="%s">%s</div>' % (esc(tip), inner)
 
 
 LOC_FIELDS = (
@@ -1161,7 +1213,10 @@ main{max-width:920px;margin:0 auto;padding:16px 14px 60px}
 .m .bubble.loc .loc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 11px 7px;border-top:1px solid rgba(0,0,0,.06);font-size:11px;color:#9a9a9a}
 .m .bubble.loc .loc-open{color:#576b95;text-decoration:none;white-space:nowrap}
 .m .bubble.loc .loc-open:hover{text-decoration:underline}
-.m .bubble.mp,.m.self .bubble.mp{padding:0;background:#fff;width:282px;max-width:100%%;overflow:hidden}
+.m .bubble.mp,.m.self .bubble.mp{padding:0;background:#fff;width:282px;max-width:100%%;overflow:hidden;display:block;text-decoration:none;color:inherit}
+a.bubble.mp{cursor:pointer;transition:box-shadow .15s,transform .15s}
+a.bubble.mp:hover{box-shadow:0 3px 10px rgba(0,0,0,.13);transform:translateY(-1px)}
+a.bubble.mp:hover .mp-open{text-decoration:underline}
 .m .bubble.mp .mp-title{padding:10px 12px 8px;font-weight:600;font-size:14px;line-height:1.45;color:#191919;word-break:break-word}
 .m .bubble.mp .mp-cover{height:112px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#e9f8ef 0%%,#eef5fb 52%%,#e8f3f7 100%%);position:relative;overflow:hidden}
 .m .bubble.mp .mp-cover::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(7,193,96,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(7,193,96,.055) 1px,transparent 1px);background-size:16px 16px}
@@ -1170,8 +1225,9 @@ main{max-width:920px;margin:0 auto;padding:16px 14px 60px}
 .m .bubble.mp .mp-foot{display:flex;align-items:center;gap:6px;padding:7px 12px 8px;border-top:1px solid rgba(0,0,0,.06)}
 .m .bubble.mp .mp-ico{width:15px;height:15px;flex:none;display:inline-flex;align-items:center;justify-content:center;background:#eef9f2;border-radius:4px}
 .m .bubble.mp .mp-ico .mp-glyph{width:12px;height:12px;display:block}
-.m .bubble.mp .mp-src{flex:1;min-width:0;font-size:11.5px;color:#7d7d7d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.m .bubble.mp .mp-label{flex:none;font-size:10.5px;color:#9a9a9a;letter-spacing:.5px}
+.m .bubble.mp .mp-src{flex:0 1 auto;min-width:0;font-size:11.5px;color:#7d7d7d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m .bubble.mp .mp-kind{flex:none;font-size:10.5px;color:#9a9a9a;border:1px solid #e6e6e6;border-radius:3px;padding:0 4px;line-height:1.5}
+.m .bubble.mp .mp-open{margin-left:auto;flex:none;font-size:11px;color:#576b95;white-space:nowrap}
 .mcap{font-size:11px;color:#999;padding:2px 4px 0}
 .m .bubble.voice{display:flex;align-items:center;gap:8px;padding:6px 10px;flex-wrap:wrap}
 .m .bubble.voice audio{height:34px;max-width:250px;display:block}
@@ -2308,7 +2364,7 @@ h1{font-size:20px;margin:0 0 6px}
               "- 合并转发（appmsg type=19）：解析 `recorditem` 内层记录为本页可展开卡片（发送人/时间/内容/图片），`messages.json` 的 `forward` 字段保存解析结果；内层图片从 `msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>[_t]`（V2 加密）解密到 `media/forward/fwd_<seq>_<项序号>.jpg`（原图）与 `*_t.jpg`（缩略图），页面直接显示缩略图、点击看原图；本机无缓存时仍显示 `[图片]` 摘要。内层语音/视频原件不在本机，仅展示摘要。",
               "- 链接/分享卡片（appmsg type=5）：解析 title/des/url/sourcedisplayname，页面渲染为卡片（标题、摘要、来源、缩略图，点击新标签打开链接）；缩略图取 `cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg` 复制到 `media/links/link_<seq>_<md5前8>.jpg`；`messages.json` 的 `link` 字段保存解析结果。",
               "- 位置消息（type=48）：解析 `<location x y label poiname poiCategoryTips poiBusinessHour poiPhone poiPriceTips .../>`，页面渲染为位置卡片（地点名、地址、分类/营业时间/电话/人均等标签、离线示意图、坐标及「地图 ↗」外链）；`messages.json` 的 `location` 字段保存解析结果（x=纬度 lat、y=经度 lng）。",
-              "- 小程序卡片（appmsg type=33）：解析 title/sourcedisplayname/weappinfo（appid、version、pagepath、weappiconurl）/appattach（封面 md5、尺寸）/shareId，页面渲染为微信风格小程序卡片（标题、示意封面、「小程序」标记与来源名，离线可用；卡片封面缩略图仅存于微信客户端，不随归档导出）；`messages.json` 的 `miniprogram` 字段保存解析结果（waerrpage 占位链接不入库，原文见 raw）。",
+              "- 小程序卡片（appmsg type=33）：解析 title/sourcedisplayname/weappinfo（appid、version、pagepath、weappiconurl）/appattach（封面 md5、尺寸）/shareId，页面渲染为微信风格小程序卡片（标题、示意封面、「小程序」标记与来源名，离线可用；卡片封面缩略图仅存于微信客户端，不随归档导出）；整张卡片可点击打开：优先取 pagepath 参数中内嵌的 H5 链接（`web_url`，新标签页打开，如全景 `url=`、问卷星 `checkLink=`），否则用 `appid` + `pagepath` 拼出的微信明文 URL Scheme（`scheme`：`weixin://dl/business/?appid=...&path=...&query=...&env_version=release`）调用微信打开小程序；`messages.json` 的 `miniprogram` 字段保存解析结果（waerrpage 占位链接不入库，原文见 raw）。",
               "- `media/files/`：聊天中发送的原始文件（保留中文原名）。",
               "- `media/files_web/`：原件的 ASCII 硬链接别名（页面下载用）；`_files_index.tsv` 记录映射。",
               "- `manifest.json` / `manifest.sha256`：导出文件哈希及来源路径。",
@@ -2362,7 +2418,7 @@ h1{font-size:20px;margin:0 0 6px}
             "forward: 合并转发（appmsg type=19）解析 recorditem 内层 XML：datalist/dataitem 的 datatype 1文本 2图片 3语音 4视频 5链接 6位置 8文件，页面渲染为可展开卡片；内层图片解密自 msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>（原图）与 <项序号>_t（缩略图）（V2 加密，解密后大小 = 声明 datasize/thumbsize），按文件序号⊆图片项下标且同月/尺寸匹配确定归属；内层语音/视频原件不在本机、仅展示摘要；messages.json 的 forward 字段保存解析结果（图片项含 image.thumb/image.full）",
             "link: 链接/分享卡片（appmsg type=5）解析 title/des/url/sourcedisplayname 渲染为卡片；缩略图取 cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg（明文 JPEG）复制到 media/links/；messages.json 的 link 字段保存解析结果",
             "location: 位置消息（type=48）解析 <location .../> 渲染为卡片（poiname/label/poiCategoryTips/poiBusinessHour/poiPhone/poiPriceTips 等），页面离线示意图 + 坐标 + 地图外链；messages.json 的 location 字段保存解析结果（x=纬度 lat、y=经度 lng）",
-            "miniprogram: 小程序卡片（appmsg type=33）解析 title/sourcedisplayname/weappinfo（appid/version/pagepath/weappiconurl）/appattach 封面信息，页面渲染为卡片（标题 + 离线示意封面 + 小程序标记 + 来源）；messages.json 的 miniprogram 字段保存解析结果",
+            "miniprogram: 小程序卡片（appmsg type=33）解析 title/sourcedisplayname/weappinfo（appid/version/pagepath/weappiconurl）/appattach 封面信息，页面渲染为可点击卡片（标题 + 离线示意封面 + 小程序标记 + 来源）；优先以 pagepath 内嵌 H5 链接（web_url）在浏览器打开，否则用微信明文 URL Scheme（scheme，weixin://dl/business/?appid=...&path=...&query=...）打开小程序；messages.json 的 miniprogram 字段保存解析结果",
         ],
     }
     (out_dir / "manifest.json").write_text(
