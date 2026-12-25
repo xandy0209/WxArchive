@@ -166,8 +166,3 @@ keyrun.py             chatlog-keeper 取密钥辅助入口
 ## 声明与第三方组件
 
 - 本工具仅用于导出**你本人账号、存储在你本人设备上**的聊天记录，用于个人备份与归档。请遵守所在地区法律法规及《微信软件许可及服务协议》等条款；因使用产生的后果由使用者自行承担。导出的内容仅供参考，不保证完整性与准确性，不可用于法律取证。
-- 数据库读取与密钥获取基于开源项目 [chatlog-keeper](https://github.com/labazhou2024/chatlog-keeper)（MIT License，Copyright (c) 2026 labazhou2024），其 `LICENSE` 与 `DISCLAIMER.zh.md` 已随仓库保留在 `tools/chatlog-keeper/`。
-- Windows 版图片/表情 HEVC 解码使用 [ffmpeg](https://ffmpeg.org/)（随 [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) 分发，遵循其各自许可）；SILK 语音解码使用 [pilk](https://github.com/foyoux/pilk)（GPL-3.0）；桌面窗口使用 [pywebview](https://pywebview.flowrl.com/)（BSD-3-Clause）与 [pythonnet](https://pythonnet.github.io/)（MIT）。
-- Windows 版中 `pythonnet` / `pilk` / `ffmpeg` 等第三方二进制随包分发，其许可文本随对应包或见上述项目主页。
-- 小黄脸表情素材来自 [LinYanZhi/wechat-emoji](https://github.com/LinYanZhi/wechat-emoji)，仅用于本机聊天归档的只读展示、非商业用途。
-- 图标与界面设计为本项目原创；图标可通过 `packaging/make_icon.py` 重新生成。
