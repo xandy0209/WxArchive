@@ -1,5 +1,5 @@
 微信聊天记录导出（WxArchive）macOS 桌面版 使用说明
-版本：1.1.0
+版本：1.1.1
 
 一、运行环境
 - macOS 11 及以上，Apple Silicon（M1/M2/M3/M4 等 arm64）机身；不支持 Intel 机型。

@@ -346,6 +346,9 @@ def explain_result(res):
         return "获取密钥超时：请确认电脑版微信已登录后重试"
     if "permission" in low or "process_access_denied" in low:
         return "系统拒绝了进程访问权限（SIP/系统策略），未能获取密钥：%s" % err[:160]
+    if "no db-verified key" in low or "no db_verified key" in low:
+        return ("未获取到通过数据库校验的密钥：请确认电脑版微信已登录后重试（调试方式会重新启动微信，"
+                "需在弹出的微信窗口完成登录，约 10 分钟内）；仍失败请查看日志 %s" % runtime.LOG_PATH)
     if "no local" in low or "verification" in low or "no_json_output" in low:
         return "未能通过数据库校验获取密钥：%s" % (err[:160] or "未知原因")
     return "获取密钥失败：%s" % (err[:200] or "未知原因")

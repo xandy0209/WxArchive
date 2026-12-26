@@ -27,6 +27,7 @@ CK_PKG_SRC = os.path.join(ROOT, "tools", "chatlog-keeper", "chatlog_keeper")
 CK_PKG_SRC_ROOT = os.path.join(ROOT, "tools", "chatlog-keeper")
 CK_PKG_DST = os.path.join("tools", "chatlog-keeper", "chatlog_keeper")
 FFMPEG_DST = os.path.join("tools", "bin")
+_NORM_DIR = os.path.join(ROOT, "build", "norm_scripts")
 
 binaries = []
 datas = [
@@ -46,6 +47,18 @@ def _add_tree(src, dst):
             if fn == ".DS_Store" or fn.endswith((".pyc", ".pyo")):
                 continue
             full = os.path.join(dirpath, fn)
+            if fn.endswith(".ps1"):
+                # chatlog_keeper 用固定 SHA256 校验内置 .ps1 调试脚本；Windows 上若把 LF 签出成
+                # CRLF，校验必失败 → 取密钥直接报「未获取到通过数据库校验的密钥」。这里统一按 LF 落盘。
+                with open(full, "rb") as _f:
+                    _raw = _f.read()
+                if b"\r\n" in _raw:
+                    os.makedirs(_NORM_DIR, exist_ok=True)
+                    norm = os.path.join(_NORM_DIR, fn)
+                    with open(norm, "wb") as _f:
+                        _f.write(_raw.replace(b"\r\n", b"\n"))
+                    print("normalized CRLF->LF:", fn)
+                    full = norm
             rel = os.path.relpath(full, src)
             sub = os.path.dirname(rel)
             target = os.path.join(dst, sub) if sub else dst
@@ -219,3 +232,13 @@ coll = COLLECT(
     upx_exclude=[],
     name="WxArchive",
 )
+
+# .NET 运行时配置：允许加载带「网络来源标记」的程序集（下载 zip 解压后 pythonnet 组件被拒绝加载的兜底）
+try:
+    import shutil
+    for _cfg in ("WxArchive.exe.config", "WxArchiveCLI.exe.config"):
+        shutil.copyfile(os.path.join(SPEC_DIR, _cfg),
+                        os.path.join(DISTPATH, "WxArchive", _cfg))
+        print("copied:", _cfg)
+except Exception as _e:
+    print("WARNING: copy exe.config failed:", _e)

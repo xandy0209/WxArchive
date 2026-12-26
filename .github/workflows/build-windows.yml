@@ -34,6 +34,31 @@ jobs:
         run: |
           python -c "import pilk, imageio_ffmpeg, webview, Crypto, zstandard, PIL, pythonnet, clr_loader; print('pilk', pilk.__version__); print('ffmpeg', imageio_ffmpeg.get_ffmpeg_exe())"
 
+      # chatlog_keeper 内置的 .ps1 调试脚本用固定 SHA256 校验，Windows 签出若把 LF 变成 CRLF
+      # 会导致取密钥直接失败；这里按字节归一为 LF 并强校验，不匹配就让构建失败。
+      - name: Normalize bundled scripts (LF) and verify pinned hashes
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import hashlib, pathlib
+          pinned = {
+              "tools/chatlog-keeper/chatlog_keeper/scripts/windows_wechat_get_key.ps1":
+                  "3e7a1d14757b03db2552affa0d5d18a216fffd6d6a1c4507075ca704c5785f83",
+              "tools/chatlog-keeper/chatlog_keeper/scripts/windows_ntqq_get_key.ps1":
+                  "afae9d5c54352bb796d70715a2860d96c1ef7181ce765cf2ebd297534a0d4ada",
+          }
+          for rel, want in pinned.items():
+              p = pathlib.Path(rel)
+              raw = p.read_bytes()
+              if b"\r\n" in raw:
+                  p.write_bytes(raw.replace(b"\r\n", b"\n"))
+                  print("normalized CRLF->LF:", rel)
+              got = hashlib.sha256(p.read_bytes()).hexdigest()
+              print(rel, got)
+              if got != want:
+                  raise SystemExit("script hash mismatch: %s (%s != %s)" % (rel, got, want))
+          EOF
+
       - name: Build with PyInstaller
         run: python -m PyInstaller packaging/WxArchive-win.spec --noconfirm --clean --distpath dist/win --workpath build/win
 
@@ -48,7 +73,7 @@ jobs:
 
           $ver = (& "$dist/WxArchiveCLI.exe" --version | Out-String).Trim()
           Write-Host "version output: $ver"
-          if ($ver -ne 'wechat-export 1.1.0') { throw "unexpected version: $ver" }
+          if ($ver -ne 'wechat-export 1.1.1') { throw "unexpected version: $ver" }
 
           $help = (& "$dist/WxArchiveCLI.exe" --help | Out-String)
           if ($help -notmatch 'usage: wechat-export') { throw 'help output unexpected' }
@@ -62,10 +87,18 @@ jobs:
             '_internal/tools/chatlog-keeper/chatlog_keeper/scripts/windows_wechat_get_key.ps1',
             '_internal/clr_loader/ffi/dlls/amd64/ClrLoader.dll',
             '_internal/pythonnet/runtime/Python.Runtime.dll',
-            '_internal/webview/lib/Microsoft.Web.WebView2.Core.dll'
+            '_internal/webview/lib/Microsoft.Web.WebView2.Core.dll',
+            'WxArchive.exe.config',
+            'WxArchiveCLI.exe.config'
           )
           foreach ($p in $need) {
             if (-not (Test-Path (Join-Path $dist $p))) { throw "missing bundled resource: $p" }
+          }
+          # 取密钥脚本必须是 LF 且哈希与 chatlog_keeper 内置校验值一致
+          $ps1 = Join-Path $dist '_internal/tools/chatlog-keeper/chatlog_keeper/scripts/windows_wechat_get_key.ps1'
+          $ps1hash = (Get-FileHash $ps1 -Algorithm SHA256).Hash.ToLower()
+          if ($ps1hash -ne '3e7a1d14757b03db2552affa0d5d18a216fffd6d6a1c4507075ca704c5785f83') {
+            throw "bundled windows_wechat_get_key.ps1 hash mismatch: $ps1hash"
           }
           $ff = Get-ChildItem "$dist/_internal/tools/bin" -Filter 'ffmpeg*.exe' -ErrorAction SilentlyContinue
           if (-not $ff) { throw 'ffmpeg bundled executable missing' }

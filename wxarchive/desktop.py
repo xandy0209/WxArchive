@@ -1,4 +1,5 @@
 """桌面版入口：本地 HTTP 服务 + pywebview 原生窗口（打包后的 .app / .exe 双击即用）。"""
+import os
 import sys
 import threading
 import time
@@ -9,6 +10,56 @@ from pathlib import Path
 from . import config as cfgmod, runtime, web as webmod
 
 APP_TITLE = "微信聊天记录导出"
+
+
+def _clear_zone_identifiers():
+    """Windows 专属：清除下载压缩包解压后继承的「网络来源标记」（Zone.Identifier ADS）。
+
+    浏览器下载的 zip 在 Windows 上会给文件打上 Zone.Identifier；解压时标记被继承到每个文件，
+    .NET 的 Assembly.LoadFrom 会拒绝加载带该标记的程序集，导致 pythonnet 初始化失败
+    （Failed to resolve Python.Runtime.Loader.Initialize from ...Python.Runtime.dll）。
+    启动时（import webview 之前）顺手清掉自身目录下所有条目的标记，失败文件忽略。
+    """
+    if not runtime.IS_WIN or not runtime.FROZEN:
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+        delete_file = ctypes.WinDLL("kernel32", use_last_error=True).DeleteFileW
+        delete_file.argtypes = [wintypes.LPCWSTR]
+        delete_file.restype = wintypes.BOOL
+    except Exception as e:
+        runtime.log_line("zone identifier cleanup init failed: %r" % (e,))
+        return 0
+    roots = []
+    for cand in (Path(sys.executable).resolve().parent, getattr(sys, "_MEIPASS", None)):
+        if not cand:
+            continue
+        try:
+            p = Path(cand).resolve()
+        except OSError:
+            continue
+        if all(p != r for r in roots):
+            roots.append(p)
+    cleared = 0
+    for root in roots:
+        try:
+            items = [root] + list(root.rglob("*"))
+        except OSError:
+            continue
+        for it in items:
+            try:
+                if not (it.is_file() or it.is_dir()):
+                    continue
+                ab = os.path.abspath(str(it))
+                lp = ab if ab.startswith("\\\\?\\") else "\\\\?\\" + ab
+                if delete_file(lp + ":Zone.Identifier"):
+                    cleared += 1
+            except Exception:
+                continue
+    if cleared:
+        runtime.log_line("cleared Zone.Identifier on %d entries" % cleared)
+    return cleared
 
 
 class DesktopApi:
@@ -95,6 +146,11 @@ def run():
     """启动本地服务 + 原生窗口（须在主线程调用，阻塞直到窗口关闭）。"""
     runtime.log_line("desktop start frozen=%s platform=%s account=%s user_dir=%s wx_root=%s" % (
         runtime.FROZEN, sys.platform, runtime.ACCOUNT, runtime.USER_DIR, runtime.WX_ROOT))
+    if runtime.IS_WIN and runtime.FROZEN:
+        try:
+            _clear_zone_identifiers()
+        except Exception as e:
+            runtime.log_line("zone identifier cleanup failed: %r" % (e,))
     cfg = cfgmod.load_config()
     httpd, port = webmod.make_server(cfg.get("port") or 8765)
     base_url = "http://127.0.0.1:%d/" % port
@@ -122,7 +178,20 @@ def run():
                 webbrowser.open(base_url)
             except Exception:
                 pass
-            _alert("原生窗口启动失败，已改用默认浏览器打开导出界面：\n%s\n\n%s" % (base_url, e))
+            msg = str(e)
+            low_msg = msg.lower()
+            if ("python.runtime" in low_msg or "failed to resolve" in low_msg
+                    or "pythonnet" in low_msg or "clr_loader" in low_msg):
+                text = (
+                    "原生窗口组件加载失败（系统 .NET 拒绝加载程序集，常见于从浏览器下载的压缩包解压后），"
+                    "已改用默认浏览器打开导出界面：\n%s\n\n"
+                    "可先关闭本程序，再尝试：右键下载的 zip → 属性 → 勾选「解除锁定」→ 重新解压后运行；"
+                    "或在该文件夹打开 PowerShell 执行：Get-ChildItem -Recurse -File | Unblock-File\n\n%s"
+                    % (base_url, msg)
+                )
+            else:
+                text = "原生窗口启动失败，已改用默认浏览器打开导出界面：\n%s\n\n%s" % (base_url, msg)
+            _alert(text)
             # 保持本地服务运行，直到进程被结束
             try:
                 while True:

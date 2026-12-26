@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Windows%20x64-111111">
-  <img alt="version" src="https://img.shields.io/badge/version-1.1.0-07C160">
+  <img alt="version" src="https://img.shields.io/badge/version-1.1.1-07C160">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB">
   <img alt="license" src="https://img.shields.io/badge/license-personal%20use%20only-6b7280">
 </p>
@@ -41,7 +41,7 @@
 
 ### macOS 桌面版（Apple Silicon）
 
-1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.0-macOS-arm64.zip` 并解压；
+1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.1-macOS-arm64.zip` 并解压；
 2. 把 `WxArchive.app` 拖到「应用程序」；
 3. 本应用为本地 ad-hoc 签名、未经 Apple 公证。首次打开若提示「无法验证开发者 / 已损坏」：
    - 访达中右键 `WxArchive.app` → 打开 → 再点「打开」；或
@@ -52,10 +52,12 @@
 
 ### Windows 桌面版（x64）
 
-1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.0-Windows-x64.zip` 并解压，得到 `WxArchive-Windows` 文件夹（请整体保留，不要只拷贝 exe）；
+1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.1-Windows-x64.zip` 并解压，得到 `WxArchive-Windows` 文件夹（请整体保留，不要只拷贝 exe）；
 2. 双击 `WxArchive.exe` 打开桌面窗口；脚本或排障用同目录的 `WxArchiveCLI.exe`（控制台版，子命令相同）；
 3. 程序未做数字签名，若 SmartScreen 提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」；
 4. 若系统缺少 WebView2 Runtime，程序会自动改用默认浏览器打开本地界面并弹窗提示地址。
+5. 若双击后弹窗提示「原生窗口组件加载失败 / Failed to resolve Python.Runtime.Loader.Initialize」：程序启动时会自动清除下载压缩包继承的「网络来源标记」；仍出现时先关闭程序，右键 zip → 属性 → 勾选「解除锁定」后重新解压，或在 `WxArchive-Windows` 文件夹打开 PowerShell 执行 `Get-ChildItem -Recurse -File | Unblock-File`，再双击 `WxArchive.exe`。
+6. 点「获取密钥」后提示「未获取到通过数据库校验的密钥」：确认电脑版微信已登录后重试——程序会先关闭现有微信，再以调试方式重新启动微信，需在弹出的微信窗口完成登录（约 10 分钟内）；仍失败请查看 `%LOCALAPPDATA%\WxArchive\app.log` 末尾。
 
 **运行环境**：Windows 10 / 11（64 位，x64）；本机已安装并登录电脑版微信（4.x）。Windows 版无需另外安装 ffmpeg / Python：wxgf 图片与表情用包内 ffmpeg 解码，SILK 语音用包内 pilk 解码。
 

@@ -1,5 +1,5 @@
 微信聊天记录导出（WxArchive）Windows 版 使用说明
-版本：1.1.0
+版本：1.1.1
 
 一、运行环境
 - Windows 10 / 11（64 位，x64）。
@@ -9,7 +9,7 @@
 - 不依赖 Python；图片/表情（wxgf HEVC）由内置 ffmpeg 解码，语音（SILK）由内置 pilk 解码。
 
 二、首次打开
-1. 解压 WxArchive-1.1.0-Windows-x64.zip，得到 WxArchive-Windows 文件夹（请整体保留，不要只拷 exe）。
+1. 解压 WxArchive-1.1.1-Windows-x64.zip，得到 WxArchive-Windows 文件夹（请整体保留，不要只拷 exe）。
 2. 双击其中的 WxArchive.exe 打开桌面窗口（窗口标题「微信聊天记录导出」）。
    - 若系统缺少 WebView2 Runtime，程序会自动改用默认浏览器打开本地导出界面，并在屏幕弹窗提示地址；
      也可手动运行 WxArchiveCLI.exe web 用浏览器操作。
@@ -65,7 +65,7 @@
 - 微信数据目录（xwechat_files）：默认在 文档\xwechat_files；若你在微信设置里改过存储位置，
   程序会自动读取 %APPDATA%\Tencent\xwechat\config\*.ini 与各磁盘常见目录进行探测，
   也可用环境变量 WXARCHIVE_WX_ROOT=<xwechat_files 路径> 指定。
-- 把软件发给别人时，只需发送 WxArchive-1.1.0-Windows-x64.zip；不要把你本机的
+- 把软件发给别人时，只需发送 WxArchive-1.1.1-Windows-x64.zip；不要把你本机的
   %LOCALAPPDATA%\WxArchive、%LOCALAPPDATA%\chatlog-keeper 或导出的聊天记录一起发出去。
 
 五、命令行（WxArchiveCLI.exe，控制台版）
@@ -86,13 +86,19 @@
 六、常见问题
 - 提示「未检测到电脑版微信数据目录」：确认已安装并登录电脑版微信，或检查 WXARCHIVE_WX_ROOT。
 - 提示「未找到微信数据库密钥缓存」：点右上角「获取密钥」，或按上面 keyrun 命令获取。
+- 双击 WxArchive.exe 弹窗提示「原生窗口组件加载失败 / Failed to resolve Python.Runtime.Loader.Initialize」：
+  程序会清除下载标记并自动改用默认浏览器打开导出界面（可正常使用）。若想恢复原生窗口，
+  先关闭程序，右键下载的 zip → 属性 → 勾选「解除锁定」→ 重新解压后再运行；或在该文件夹打开
+  PowerShell 执行：Get-ChildItem -Recurse -File | Unblock-File。
+- 点「获取密钥」后提示「未获取到通过数据库校验的密钥」：确认电脑版微信已登录后重试；
+  程序会先自动关闭现有微信，再用调试方式重新启动微信，需在弹出的微信窗口完成登录（约 10 分钟内）。
+  仍失败请查看 %LOCALAPPDATA%\WxArchive\app.log 末尾，或按上面 keyrun 命令手动重试。
 - 图片/表情/语音未还原：确认杀毒软件未拦截包内 _internal\tools\bin\ffmpeg-*.exe 与 _pilk*.pyd；
   缺口明细见归档目录 gaps.md。
 - 端口被占用：程序会自动从 8765 起尝试后续端口，不影响使用。
 - 导出耗时：取决于会话数量与媒体大小；取消/中断后再次导出会续跑。
 
-七、第三方组件
-- 数据库读取与密钥获取基于 chatlog-keeper（MIT License，Copyright (c) 2026 labazhou2024）。
-- 图片/表情 HEVC 解码使用 ffmpeg（随 imageio-ffmpeg 分发，遵循其各自许可）。
-- 语音 SILK 解码使用 pilk（GPL-3.0）。
-- 小黄脸表情素材来自 LinYanZhi/wechat-emoji，仅用于本机聊天归档的只读展示、非商业用途。
+七、声明
+- 本工具仅用于导出你本人账号、存储在你本人设备上的聊天记录，用于个人备份与归档；
+  请遵守所在地区法律法规及《微信软件许可及服务协议》等条款，因使用产生的后果由使用者自行承担。
+  导出的内容仅供参考，不保证完整性与准确性，不可用于法律取证。
