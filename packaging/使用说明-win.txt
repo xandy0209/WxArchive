@@ -1,5 +1,5 @@
 微信聊天记录导出（WxArchive）Windows 版 使用说明
-版本：1.1.3
+版本：1.1.4
 
 一、运行环境
 - Windows 10 / 11（64 位，x64）。
@@ -9,7 +9,7 @@
 - 不依赖 Python；图片/表情（wxgf HEVC）由内置 ffmpeg 解码，语音（SILK）由内置 pilk 解码。
 
 二、首次打开
-1. 解压 WxArchive-1.1.3-Windows-x64.zip，得到 WxArchive-Windows 文件夹（请整体保留，不要只拷 exe）。
+1. 解压 WxArchive-1.1.4-Windows-x64.zip，得到 WxArchive-Windows 文件夹（请整体保留，不要只拷 exe）。
 2. 双击其中的 WxArchive.exe 打开桌面窗口（窗口标题「微信聊天记录导出」）。
    - 若系统缺少 WebView2 Runtime，程序会自动改用默认浏览器打开本地导出界面，并在屏幕弹窗提示地址；
      也可手动运行 WxArchiveCLI.exe web 用浏览器操作。
@@ -65,7 +65,7 @@
 - 微信数据目录（xwechat_files）：默认在 文档\xwechat_files；若你在微信设置里改过存储位置，
   程序会自动读取 %APPDATA%\Tencent\xwechat\config\*.ini 与各磁盘常见目录进行探测，
   也可用环境变量 WXARCHIVE_WX_ROOT=<xwechat_files 路径> 指定。
-- 把软件发给别人时，只需发送 WxArchive-1.1.3-Windows-x64.zip；不要把你本机的
+- 把软件发给别人时，只需发送 WxArchive-1.1.4-Windows-x64.zip；不要把你本机的
   %LOCALAPPDATA%\WxArchive、%LOCALAPPDATA%\chatlog-keeper 或导出的聊天记录一起发出去。
 
 五、命令行（WxArchiveCLI.exe，控制台版）

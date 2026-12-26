@@ -972,6 +972,151 @@ def render_miniprogram_bubble(mp):
     return '<div class="bubble mp" title="%s">%s</div>' % (esc(tip), inner)
 
 
+FINDER_GLYPH_SVG = (
+    '<svg class="fx-glyph" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    '<circle cx="16" cy="16" r="13" fill="none" stroke="#fa9d3b" stroke-width="2.2"/>'
+    '<path d="M13.2 10.6 22 16 13.2 21.4Z" fill="#fa9d3b"/></svg>'
+)
+
+
+def finder_duration_text(value):
+    """视频号动态时长（秒）→ 'm:ss' / 'h:mm:ss'。"""
+    try:
+        sec = int(float(value))
+    except Exception:
+        return ""
+    if sec <= 0:
+        return ""
+    if sec >= 3600:
+        return "%d:%02d:%02d" % (sec // 3600, (sec % 3600) // 60, sec % 60)
+    return "%d:%02d" % (sec // 60, sec % 60)
+
+
+def parse_finder(body=None):
+    """解析视频号类 appmsg：51 视频号动态（finderFeed）/ 63 视频号直播（finderLive）/
+    50 视频号名片（findernamecard）/ 35 旧视频号卡片（title/des）。
+
+    微信卡片里的 <title> 多为「当前版本不支持展示该内容…」占位提示，真实信息在
+    <finderFeed> 等节点里：nickname 作者、desc 文案、bizNickname 认证主体、
+    mediaList 首项含封面 URL 与 videoPlayDuration。返回仅含非空字段的 dict 或 None。
+    """
+    src = body or ""
+    mm = re.search(r"<appmsg.*?<type>(\d+)</type>", src, re.S)
+    if not mm:
+        return None
+    sub = int(mm.group(1))
+    if sub not in (51, 63, 50, 35):
+        return None
+
+    def gt(tag, seg):
+        for m in re.finditer(r"<%s(?:\s[^>]*)?>(.*?)</%s>" % (tag, tag), seg or "", re.S):
+            v = (m.group(1) or "").strip()
+            if v.startswith("<![CDATA[") and v.endswith("]]>"):
+                v = v[9:-3].strip()
+            if v:
+                return _html.unescape(v).strip()
+        return ""
+
+    def seg_of(tag):
+        m = re.search(r"<%s[\s>].*?</%s>" % (tag, tag), src, re.S)
+        return m.group(0) if m else ""
+
+    fx = {}
+    if sub == 51:
+        f = seg_of("finderFeed")
+        fx = {"kind": "feed", "author": gt("nickname", f), "desc": gt("desc", f),
+              "username": gt("username", f), "biz": gt("bizNickname", f),
+              "object_id": gt("objectId", f), "feed_type": gt("feedType", f)}
+        me = re.search(r"<media[\s>].*?</media>", f, re.S)
+        if me:
+            ms = me.group(0)
+            fx["media_type"] = gt("mediaType", ms)
+            fx["duration"] = gt("videoPlayDuration", ms)
+            if not fx["desc"]:
+                fx["desc"] = gt("title", ms)
+    elif sub == 63:
+        f = seg_of("finderLive")
+        fx = {"kind": "live", "author": gt("nickname", f), "desc": gt("desc", f),
+              "username": gt("finderUsername", f), "biz": gt("bizNickname", f),
+              "object_id": gt("finderLiveID", f), "live_status": gt("liveStatus", f)}
+    elif sub == 50:
+        f = seg_of("findernamecard")
+        fx = {"kind": "card", "author": gt("nickname", f),
+              "auth_job": gt("auth_job", f), "username": gt("username", f)}
+    else:  # 35
+        am = seg_of("appmsg")
+        fx = {"kind": "video", "desc": gt("title", am) or gt("des", am)}
+    fx = {k: v for k, v in fx.items() if v not in ("", None)}
+    if not (fx.get("author") or fx.get("desc") or fx.get("auth_job")):
+        return None
+    return fx
+
+
+def finder_display(fx):
+    """视频号类消息的纯文本摘要（用于搜索定位 / messages.json 的 text 字段）。"""
+    kind = fx.get("kind") or "feed"
+    author = fx.get("author") or ""
+    desc = fx.get("desc") or ""
+    if kind == "card":
+        extra = fx.get("auth_job") or ""
+        if author and extra:
+            return "[视频号名片 %s: %s]" % (author, extra)
+        return "[视频号名片 %s]" % (author or extra or "")
+    head = "视频号直播" if kind == "live" else "视频号"
+    if author and desc:
+        return "[%s %s: %s]" % (head, author, desc)
+    if desc:
+        return "[%s: %s]" % (head, desc)
+    if author:
+        return "[%s %s]" % (head, author)
+    return "[%s]" % head
+
+
+def render_finder_bubble(fx, rich=None):
+    """视频号卡片：本地缓存封面（如有）+ 文案 + 底部「视频号 · 作者」栏。
+
+    rich：文本渲染函数（export_one 内的 render_rich_text，负责表情与换行）。
+    """
+    if rich is None:
+        rich = lambda s: esc(s or "").replace("\n", "<br>")
+    kind = fx.get("kind") or "feed"
+    author = fx.get("author") or ""
+    desc = fx.get("desc") or ""
+    biz = fx.get("biz") or ""
+    if kind == "card":
+        desc = desc or fx.get("auth_job") or ""
+        badge, overlay = "视频号名片", ""
+    elif kind == "live":
+        badge, overlay = "视频号直播", "直播"
+    else:
+        badge, overlay = "视频号", finder_duration_text(fx.get("duration"))
+    badge_html = ('<span class="fx-badge">%s</span>' % esc(overlay)) if overlay else ""
+    cover = ""
+    if fx.get("thumb"):
+        cover = ('<div class="fx-cover"><img src="%s" alt="视频号封面" loading="lazy">%s</div>'
+                 % (esc(fx["thumb"]), badge_html))
+    elif kind in ("feed", "live"):
+        cover = ('<div class="fx-cover ph"><span class="fx-ph">%s</span>%s</div>'
+                 % (FINDER_GLYPH_SVG, badge_html))
+    if not desc:
+        if kind == "card":
+            desc = "视频号名片"
+        elif kind == "live":
+            desc = (author + " 的视频号直播") if author else "视频号直播"
+        else:
+            desc = (author + " 的视频号") if author else "视频号"
+    who = esc(author) if author else "视频号"
+    tip = ""
+    if biz and biz != author:
+        tip = ' title="视频号认证主体：%s"' % esc(biz)
+    foot = ('<div class="fx-foot"><span class="fx-ico">%s</span>'
+            '<span class="fx-author"%s>%s</span><span class="fx-kind">%s</span></div>'
+            % (FINDER_GLYPH_SVG, tip, who, badge))
+    return ('<div class="bubble fx">%s<div class="fx-txt">'
+            '<div class="fx-desc">%s</div>%s</div></div>'
+            % (cover, rich(desc), foot))
+
+
 LOC_FIELDS = (
     ("poiname", "poiname"), ("label", "label"), ("x", "lat"), ("y", "lng"),
     ("scale", "scale"), ("poiid", "poiid"),
@@ -1261,6 +1406,20 @@ a.bubble.mp:hover .mp-open{text-decoration:underline}
 .m .bubble.mp .mp-src{flex:0 1 auto;min-width:0;font-size:11.5px;color:#7d7d7d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .m .bubble.mp .mp-kind{flex:none;font-size:10.5px;color:#9a9a9a;border:1px solid #e6e6e6;border-radius:3px;padding:0 4px;line-height:1.5}
 .m .bubble.mp .mp-open{margin-left:auto;flex:none;font-size:11px;color:#576b95;white-space:nowrap}
+.m .bubble.fx,.m.self .bubble.fx{padding:0;background:#fff;width:282px;max-width:100%%;overflow:hidden;display:block}
+.m .bubble.fx .fx-cover{position:relative;height:150px;background:linear-gradient(135deg,#fff4e6 0%%,#eef5fb 55%%,#e8f7ef 100%%);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.m .bubble.fx .fx-cover img{display:block;width:100%%;height:100%%;object-fit:cover}
+.m .bubble.fx .fx-cover.ph::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(250,157,59,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(250,157,59,.07) 1px,transparent 1px);background-size:16px 16px}
+.m .bubble.fx .fx-ph{position:relative;width:48px;height:48px;border-radius:14px;background:rgba(255,255,255,.95);box-shadow:0 2px 8px rgba(190,120,20,.14);display:flex;align-items:center;justify-content:center}
+.m .bubble.fx .fx-ph .fx-glyph{width:28px;height:28px;display:block}
+.m .bubble.fx .fx-badge{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.55);color:#fff;font-size:11px;line-height:1.55;border-radius:3px;padding:0 6px}
+.m .bubble.fx .fx-txt{padding:9px 12px 8px}
+.m .bubble.fx .fx-desc{font-weight:600;font-size:14px;line-height:1.45;color:#191919;white-space:normal;word-break:break-word}
+.m .bubble.fx .fx-foot{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:6px;border-top:1px solid rgba(0,0,0,.06)}
+.m .bubble.fx .fx-ico{width:15px;height:15px;flex:none;display:inline-flex;align-items:center;justify-content:center;background:#fff6ea;border-radius:4px}
+.m .bubble.fx .fx-ico .fx-glyph{width:13px;height:13px;display:block}
+.m .bubble.fx .fx-author{flex:1;min-width:0;font-size:11.5px;color:#7d7d7d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m .bubble.fx .fx-kind{flex:none;font-size:10.5px;color:#9a9a9a;border:1px solid #e6e6e6;border-radius:3px;padding:0 4px;line-height:1.5}
 .mcap{font-size:11px;color:#999;padding:2px 4px 0}
 .m .bubble.voice{display:flex;align-items:center;gap:8px;padding:6px 10px;flex-wrap:wrap}
 .m .bubble.voice audio{height:34px;max-width:250px;display:block}
@@ -1417,7 +1576,7 @@ def new_stat():
             "videos_missing": 0, "emojis_exported": 0, "emojis_missing": 0,
             "forwards": 0, "text_emojis": 0,
             "links": 0, "link_thumbs": 0, "forward_images": 0, "location": 0,
-            "miniprogram": 0}
+            "miniprogram": 0, "finders": 0, "finder_thumbs": 0}
 
 
 # ---------------------------------------------------------------- 备份年月筛选
@@ -1720,6 +1879,28 @@ def export_one(conv, out_dir, ctx, export_date, months=None):
         stat["link_thumbs"] += 1
         link["thumb"] = str(dst.relative_to(sdir))
 
+    def export_finder_cover(seq, ct, fx):
+        """视频号封面：与链接卡片同一处缩略图缓存
+        cache/.../Message/<convhash>/Thumb/<local_id>_<ct>_thumb.jpg → media/finders/。"""
+        nonlocal total_written
+        tp = find_link_thumb(h, ct)
+        if tp is None:
+            return
+        fdir = sdir / "media" / "finders"
+        fdir.mkdir(parents=True, exist_ok=True)
+        tmd5 = hashlib.md5(tp.read_bytes()).hexdigest()
+        dst = fdir / ("finder_%d_%s.jpg" % (seq, tmd5[:8]))
+        shutil.copy2(str(tp), str(dst))
+        media_entries.append({
+            "export_path": str(dst.relative_to(out_dir)),
+            "sha256": sha256_file(dst), "size": dst.stat().st_size,
+            "source": str(tp), "derived": "wechat_finder_thumb",
+            "conversation": conv_name,
+        })
+        total_written += dst.stat().st_size
+        stat["finder_thumbs"] += 1
+        fx["thumb"] = str(dst.relative_to(sdir))
+
     for (local_id, server_id, ltype, create_time, real_sender_id,
          message_content, packed, name2id) in rows:
         seq += 1
@@ -1745,6 +1926,7 @@ def export_one(conv, out_dir, ctx, export_date, months=None):
         link = None
         location = None
         miniprogram = None
+        finder = None
 
         kind = KIND_BY_TYPE.get(typ, "other")
         subtype = ""
@@ -2080,6 +2262,12 @@ def export_one(conv, out_dir, ctx, export_date, months=None):
                     display = "[小程序 %s: %s]" % (
                         miniprogram.get("source") or "小程序",
                         miniprogram.get("title") or "小程序")
+            if sub in (51, 63, 50, 35) and not quote:
+                finder = parse_finder(body)
+                if finder:
+                    stat["finders"] += 1
+                    export_finder_cover(seq, ct, finder)
+                    display = finder_display(finder)
             if sub == 6:
                 stat["file"] += 1
                 kind = "file"
@@ -2166,6 +2354,8 @@ def export_one(conv, out_dir, ctx, export_date, months=None):
             msg["location"] = location
         if miniprogram:
             msg["miniprogram"] = miniprogram
+        if finder:
+            msg["finder"] = finder
         if raw and raw != display:
             msg["raw"] = raw
         messages.append(msg)
@@ -2250,6 +2440,8 @@ def export_one(conv, out_dir, ctx, export_date, months=None):
             bubble = render_location_bubble(location)
         elif miniprogram:
             bubble = render_miniprogram_bubble(miniprogram)
+        elif finder:
+            bubble = render_finder_bubble(finder, render_rich_text)
         elif link:
             lurl = link.get("url") or ""
             safe_url = lurl if LINK_URL_RE.match(lurl) else ""
@@ -2340,7 +2532,7 @@ def export_one(conv, out_dir, ctx, export_date, months=None):
             html_parts[-1] = html_parts[-1].replace("</div><div class=\"bubble", rawbtn + "</div><div class=\"bubble", 1)
 
     kind_label = "群聊" if cid.endswith("@chatroom") else "单聊"
-    subtitle = ("%s · %d 条消息 · %s ~ %s · 图片 %d（可看 %d）· 语音 %d（可听 %d）· 视频 %d（可看 %d）· 表情 %d（可看 %d）· 文本表情 %d 处 · 合并转发 %d（内层图片 %d）· 链接 %d（缩略图 %d）· 位置 %d · 小程序 %d · 文件 %d · 导出 %s"
+    subtitle = ("%s · %d 条消息 · %s ~ %s · 图片 %d（可看 %d）· 语音 %d（可听 %d）· 视频 %d（可看 %d）· 表情 %d（可看 %d）· 文本表情 %d 处 · 合并转发 %d（内层图片 %d）· 链接 %d（缩略图 %d）· 位置 %d · 小程序 %d · 视频号 %d（封面 %d）· 文件 %d · 导出 %s"
                 % (kind_label, len(messages), ts_str(first_ts), ts_str(last_ts),
                    stat["image"], stat["images_decoded"], stat["voice"],
                    stat["voices_exported"], stat["video"], stat["videos_exported"],
@@ -2348,6 +2540,7 @@ def export_one(conv, out_dir, ctx, export_date, months=None):
                    stat.get("forwards", 0), stat.get("forward_images", 0),
                    stat.get("links", 0), stat.get("link_thumbs", 0),
                    stat.get("location", 0), stat.get("miniprogram", 0),
+                   stat.get("finders", 0), stat.get("finder_thumbs", 0),
                    stat["file"], export_date))
     if months:
         subtitle += " · 备份年月 %s（原会话 %d 条，筛出 %d 条）" % (
@@ -2523,6 +2716,7 @@ h1{font-size:20px;margin:0 0 6px}
               "- `media/wxemoji/`：文本消息里的微信内置小黄脸表情（`[微笑]`/`[抱拳]`/`[OK]` 等标记）还原成的 128×128 PNG（`e_<hash8>.png`，来源 `wxarchive/assets/wxemoji/`，github.com/LinYanZhi/wechat-emoji）；`messages.json` 的 `text` 仍保留原始 `[名称]` 文本。",
               "- 合并转发（appmsg type=19）：解析 `recorditem` 内层记录为本页可展开卡片（发送人/时间/内容/图片），`messages.json` 的 `forward` 字段保存解析结果；内层图片从 `msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>[_t]`（V2 加密）解密到 `media/forward/fwd_<seq>_<项序号>.jpg`（原图）与 `*_t.jpg`（缩略图），页面直接显示缩略图、点击看原图；本机无缓存时仍显示 `[图片]` 摘要。内层语音/视频原件不在本机，仅展示摘要。",
               "- 链接/分享卡片（appmsg type=5）：解析 title/des/url/sourcedisplayname，页面渲染为卡片（标题、摘要、来源、缩略图，点击新标签打开链接）；缩略图取 `cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg` 复制到 `media/links/link_<seq>_<md5前8>.jpg`；`messages.json` 的 `link` 字段保存解析结果。",
+              "- 视频号（appmsg type=51 动态 / 63 直播 / 50 名片 / 35 旧卡片）：解析 finderFeed（nickname 作者、desc 文案、bizNickname 认证主体、mediaList 首项封面与时长）/ finderLive / findernamecard，页面渲染为视频号卡片（封面 + 文案 + 底部「视频号」标记与作者名；无缓存封面时显示示意封面）；封面取 `cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg` 复制到 `media/finders/finder_<seq>_<md5前8>.jpg`；`messages.json` 的 `finder` 字段保存解析结果（不含 URL，原文见 raw）。",
               "- 位置消息（type=48）：解析 `<location x y label poiname poiCategoryTips poiBusinessHour poiPhone poiPriceTips .../>`，页面渲染为位置卡片（地点名、地址、分类/营业时间/电话/人均等标签、离线示意图、坐标及「地图 ↗」外链）；`messages.json` 的 `location` 字段保存解析结果（x=纬度 lat、y=经度 lng）。",
               "- 小程序卡片（appmsg type=33）：解析 title/sourcedisplayname/weappinfo（appid、version、pagepath、weappiconurl）/appattach（封面 md5、尺寸）/shareId，页面渲染为微信风格小程序卡片（标题、示意封面、「小程序」标记与来源名，离线可用；卡片封面缩略图仅存于微信客户端，不随归档导出）；整张卡片可点击打开：优先取 pagepath 参数中内嵌的 H5 链接（`web_url`，新标签页打开，如全景 `url=`、问卷星 `checkLink=`），否则用 `appid` + `pagepath` 拼出的微信明文 URL Scheme（`scheme`：`weixin://dl/business/?appid=...&path=...&query=...&env_version=release`）调用微信打开小程序；`messages.json` 的 `miniprogram` 字段保存解析结果（waerrpage 占位链接不入库，原文见 raw）。",
               "- `media/files/`：聊天中发送的原始文件（保留中文原名）。",
@@ -2582,6 +2776,7 @@ h1{font-size:20px;margin:0 0 6px}
             "text_emoji: 文本里的 [微笑]/[抱拳]/[OK] 等是微信内置小黄脸表情标记，导出时映射为 wxarchive/assets/wxemoji/<名称>.png（128x128，来自 github.com/LinYanZhi/wechat-emoji）并复制到 media/wxemoji/e_<hash8>.png；messages.json 的 text 保留原始 [名称] 文本",
             "forward: 合并转发（appmsg type=19）解析 recorditem 内层 XML：datalist/dataitem 的 datatype 1文本 2图片 3语音 4视频 5链接 6位置 8文件，页面渲染为可展开卡片；内层图片解密自 msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>（原图）与 <项序号>_t（缩略图）（V2 加密，解密后大小 = 声明 datasize/thumbsize），按文件序号⊆图片项下标且同月/尺寸匹配确定归属；内层语音/视频原件不在本机、仅展示摘要；messages.json 的 forward 字段保存解析结果（图片项含 image.thumb/image.full）",
             "link: 链接/分享卡片（appmsg type=5）解析 title/des/url/sourcedisplayname 渲染为卡片；缩略图取 cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg（明文 JPEG）复制到 media/links/；messages.json 的 link 字段保存解析结果",
+            "finder: 视频号（appmsg type=51 动态 / 63 直播 / 50 名片 / 35 旧卡片）解析 nickname/desc/bizNickname/封面与时长，页面渲染为视频号卡片（封面 + 文案 + 作者栏）；封面取 cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg 复制到 media/finders/；messages.json 的 finder 字段保存解析结果",
             "location: 位置消息（type=48）解析 <location .../> 渲染为卡片（poiname/label/poiCategoryTips/poiBusinessHour/poiPhone/poiPriceTips 等），页面离线示意图 + 坐标 + 地图外链；messages.json 的 location 字段保存解析结果（x=纬度 lat、y=经度 lng）",
             "miniprogram: 小程序卡片（appmsg type=33）解析 title/sourcedisplayname/weappinfo（appid/version/pagepath/weappiconurl）/appattach 封面信息，页面渲染为可点击卡片（标题 + 离线示意封面 + 小程序标记 + 来源）；优先以 pagepath 内嵌 H5 链接（web_url）在浏览器打开，否则用微信明文 URL Scheme（scheme，weixin://dl/business/?appid=...&path=...&query=...）打开小程序；messages.json 的 miniprogram 字段保存解析结果",
         ],
