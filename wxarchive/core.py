@@ -3,6 +3,7 @@
 被 scan.py / web.py / cli.py 共用。不写微信原库，只读快照。
 """
 import os
+import gc
 import sys
 import re
 import json
@@ -216,33 +217,55 @@ def load_dbs(tmpdir, log=_noop):
 def open_shards(msg_dbs):
     """每个分片打开连接并读取自己的 Name2Id 映射（rowid -> wxid，不能跨分片混用）。"""
     shard_info = []
-    for mdb in msg_dbs:
-        con = sqlite3.connect(str(mdb))
-        con.text_factory = bytes
-        cur = con.cursor()
-        name2id = {}
-        for rid, uname in cur.execute("select rowid, user_name from Name2Id"):
-            name2id[int(rid)] = (uname.decode("utf-8", "replace") if isinstance(uname, bytes) else (uname or ""))
-        tabs = set(r[0].decode() if isinstance(r[0], bytes) else r[0]
-                   for r in cur.execute("select name from sqlite_master where type='table'"))
-        shard_info.append((cur, name2id, tabs))
+    try:
+        for mdb in msg_dbs:
+            con = sqlite3.connect(str(mdb))
+            con.text_factory = bytes
+            cur = con.cursor()
+            name2id = {}
+            for rid, uname in cur.execute("select rowid, user_name from Name2Id"):
+                name2id[int(rid)] = (uname.decode("utf-8", "replace") if isinstance(uname, bytes) else (uname or ""))
+            tabs = set(r[0].decode() if isinstance(r[0], bytes) else r[0]
+                       for r in cur.execute("select name from sqlite_master where type='table'"))
+            shard_info.append((cur, name2id, tabs))
+    except Exception:
+        close_shards(shard_info)
+        raise
     return shard_info
+
+
+def close_shards(shard_info):
+    """关闭 open_shards 打开的全部分片连接。
+
+    Windows 下临时目录里的解密分片只要还有打开的句柄，退出 TemporaryDirectory
+    清理时就会抛 PermissionError [WinError 32]；必须在删临时目录前显式关闭。
+    """
+    for item in shard_info or ():
+        try:
+            cur = item[0]
+            con = getattr(cur, "connection", None)
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
 
 
 def load_voice_index(media_db):
     """VoiceInfo(chat_name_id, local_id, svr_id, voice_data[SILK_V3]) -> lookup by (cid, local_id) / (cid, svr_id)."""
     con = sqlite3.connect(str(media_db))
-    names = {int(i): (u or "") for i, u in con.execute("select rowid, user_name from Name2Id")}
-    idx = {}
-    for cn, li, sv, blob in con.execute(
-            "select chat_name_id, local_id, svr_id, voice_data from VoiceInfo"):
-        uname = names.get(int(cn))
-        if not uname or not blob:
-            continue
-        idx[("l", uname, int(li))] = blob
-        idx[("s", uname, str(sv or ""))] = blob
-    con.close()
-    return idx
+    try:
+        names = {int(i): (u or "") for i, u in con.execute("select rowid, user_name from Name2Id")}
+        idx = {}
+        for cn, li, sv, blob in con.execute(
+                "select chat_name_id, local_id, svr_id, voice_data from VoiceInfo"):
+            uname = names.get(int(cn))
+            if not uname or not blob:
+                continue
+            idx[("l", uname, int(li))] = blob
+            idx[("s", uname, str(sv or ""))] = blob
+        return idx
+    finally:
+        con.close()
 
 
 def load_video_index(root=None):
@@ -438,13 +461,15 @@ def convert_emoji(data, tmpdir):
 def build_contacts(con_db):
     global SELF_NAME
     con = sqlite3.connect(str(con_db))
-    out = {}
-    for username, nick, remark, alias in con.execute(
-            "select username, nick_name, remark, alias from contact"):
-        out[username] = {
-            "nick": nick or "", "remark": remark or "", "alias": alias or "",
-        }
-    con.close()
+    try:
+        out = {}
+        for username, nick, remark, alias in con.execute(
+                "select username, nick_name, remark, alias from contact"):
+            out[username] = {
+                "nick": nick or "", "remark": remark or "", "alias": alias or "",
+            }
+    finally:
+        con.close()
     me = out.get(SELF_WXID) or {}
     me_name = (me.get("remark") or me.get("nick") or "").strip()
     SELF_NAME = ("我（%s）" % me_name) if me_name else "我"
@@ -2617,7 +2642,9 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
     order_dirs = []
     written_total = 0
 
-    with tempfile.TemporaryDirectory(prefix="ck-exp-") as tmpdir:
+    tmpdir = tempfile.mkdtemp(prefix="ck-exp-")
+    shard_info = []
+    try:
         msg_dbs, con_db, media_db = load_dbs(tmpdir, log=log)
         init_image_keys(log=log)
         voice_idx = load_voice_index(media_db)
@@ -2780,3 +2807,8 @@ def export_convs(convs, out_dir, resume=True, log=_noop, progress=_noop, cancell
         }
         progress({"type": "done", "summary": summary})
         return summary
+    finally:
+        close_shards(shard_info)
+        shard_info = []
+        gc.collect()
+        shutil.rmtree(tmpdir, ignore_errors=True)

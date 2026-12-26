@@ -17,12 +17,12 @@ VSVersionInfo(
         '080404b0',
         [StringStruct('CompanyName', 'WxArchive'),
          StringStruct('FileDescription', '微信聊天记录只读导出工具（命令行版）'),
-         StringStruct('FileVersion', '1.1.2'),
+         StringStruct('FileVersion', '1.1.3'),
          StringStruct('InternalName', 'WxArchiveCLI'),
          StringStruct('LegalCopyright', '© 2026 WxArchive 版权所有'),
          StringStruct('OriginalFilename', 'WxArchiveCLI.exe'),
          StringStruct('ProductName', 'WxArchive'),
-         StringStruct('ProductVersion', '1.1.2')])
+         StringStruct('ProductVersion', '1.1.3')])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])
   ]
