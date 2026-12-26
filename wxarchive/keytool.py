@@ -7,7 +7,9 @@ import contextlib
 import ctypes
 import io
 import json
+import logging
 import os
+import re
 import sys
 
 from . import runtime
@@ -299,11 +301,66 @@ def _parse_json_output(text):
     return None
 
 
+_DIAG = {"active_transcript": "", "log_records": []}
+
+
+class _DiagLogHandler(logging.Handler):
+    """收集 chatlog_keeper 的 WARNING 日志（打包后无终端，否则会被丢弃）。"""
+
+    def emit(self, record):
+        try:
+            _DIAG["log_records"].append(str(record.getMessage())[:400])
+        except Exception:
+            pass
+
+
+def _install_active_diag():
+    """包装 active_key._run_active：记录调试脚本的完整输出文本，失败时写入 app.log 便于排障。"""
+    try:
+        import chatlog_keeper.active_key as ak
+    except Exception:
+        return
+    cur = getattr(ak, "_run_active", None)
+    if cur is None or getattr(cur, "_wxarchive_wrapped", False):
+        return
+    orig = cur
+
+    def _wrapped(*a, **kw):
+        text = orig(*a, **kw)
+        try:
+            _DIAG["active_transcript"] = text or ""
+        except Exception:
+            pass
+        return text
+
+    _wrapped._wxarchive_wrapped = True
+    ak._run_active = _wrapped
+
+
+def _log_extract_diag():
+    """把上次提取收集到的日志/脚本输出（脱敏后）追加到 app.log。"""
+    try:
+        recs = list(_DIAG.get("log_records") or [])
+        _DIAG["log_records"] = []
+        if recs:
+            runtime.log_line("extract_key log: " + " | ".join(recs[-8:])[:1500])
+        txt = _DIAG.get("active_transcript") or ""
+        _DIAG["active_transcript"] = ""
+        if txt:
+            txt = re.sub(r"[0-9a-fA-F]{64}", "<hex64>", txt)
+            lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+            tail = "\n".join(lines[-40:])
+            runtime.log_line("extract_key active transcript tail:\n" + tail[:3000])
+    except Exception as e:
+        runtime.log_line("extract_key diag log error: %r" % (e,))
+
+
 def extract_key(method="auto", data_root=None):
     """调用 chatlog_keeper extract-key（wechat），返回其结果 dict（ok/error/saved_to...）。"""
     _install_prereqs()
     try:
         _apply_patches()
+        _install_active_diag()
         from chatlog_keeper.cli import main as ck_main
     except Exception as e:
         return {"ok": False, "error": "extract_unavailable: %s" % e}
@@ -311,6 +368,14 @@ def extract_key(method="auto", data_root=None):
     if data_root:
         argv += ["--data-root", str(data_root)]
     buf = io.StringIO()
+    _DIAG["active_transcript"] = ""
+    _DIAG["log_records"] = []
+    handler = _DiagLogHandler(level=logging.WARNING)
+    root_logger = logging.getLogger()
+    try:
+        root_logger.addHandler(handler)
+    except Exception:
+        pass
     try:
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
             rc = ck_main(argv)
@@ -319,6 +384,11 @@ def extract_key(method="auto", data_root=None):
     except Exception as e:
         runtime.log_line("extract_key exception: %r" % (e,))
         return {"ok": False, "error": str(e), "raw": buf.getvalue()[-800:]}
+    finally:
+        try:
+            root_logger.removeHandler(handler)
+        except Exception:
+            pass
     raw = buf.getvalue()
     data = _parse_json_output(raw)
     if not isinstance(data, dict):
@@ -327,7 +397,10 @@ def extract_key(method="auto", data_root=None):
         runtime.log_line("extract_key failed: %s" % json.dumps(
             {k: v for k, v in data.items() if k in ("error", "method", "rc", "saved_to")},
             ensure_ascii=False)[:400])
+        _log_extract_diag()
     else:
+        _DIAG["active_transcript"] = ""
+        _DIAG["log_records"] = []
         runtime.log_line("extract_key ok method=%s" % data.get("method"))
     return data
 
