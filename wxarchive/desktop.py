@@ -18,7 +18,9 @@ def _clear_zone_identifiers():
     浏览器下载的 zip 在 Windows 上会给文件打上 Zone.Identifier；解压时标记被继承到每个文件，
     .NET 的 Assembly.LoadFrom 会拒绝加载带该标记的程序集，导致 pythonnet 初始化失败
     （Failed to resolve Python.Runtime.Loader.Initialize from ...Python.Runtime.dll）。
-    启动时（import webview 之前）顺手清掉自身目录下所有条目的标记，失败文件忽略。
+    启动时（import webview 之前）顺手清掉自身目录下所有文件的标记，失败文件忽略。
+    只遍历文件（目录 ADS 不影响程序集加载），并跳过已被父目录覆盖的子树（onedir 下
+    _MEIPASS = exe 目录/_internal，避免整棵 _internal 被走两遍）。
     """
     if not runtime.IS_WIN or not runtime.FROZEN:
         return 0
@@ -39,35 +41,44 @@ def _clear_zone_identifiers():
             p = Path(cand).resolve()
         except OSError:
             continue
-        if all(p != r for r in roots):
-            roots.append(p)
+        if any(p == r or r in p.parents for r in roots):
+            continue
+        roots = [r for r in roots if p not in r.parents]
+        roots.append(p)
     cleared = 0
     for root in roots:
-        try:
-            items = [root] + list(root.rglob("*"))
-        except OSError:
-            continue
-        for it in items:
-            try:
-                if not (it.is_file() or it.is_dir()):
+        for dirpath, _dirnames, filenames in os.walk(str(root)):
+            for fn in filenames:
+                try:
+                    lp = os.path.join(dirpath, fn)
+                    if not lp.startswith("\\\\?\\"):
+                        lp = "\\\\?\\" + lp
+                    if delete_file(lp + ":Zone.Identifier"):
+                        cleared += 1
+                except Exception:
                     continue
-                ab = os.path.abspath(str(it))
-                lp = ab if ab.startswith("\\\\?\\") else "\\\\?\\" + ab
-                if delete_file(lp + ":Zone.Identifier"):
-                    cleared += 1
-            except Exception:
-                continue
     if cleared:
-        runtime.log_line("cleared Zone.Identifier on %d entries" % cleared)
+        runtime.log_line("cleared Zone.Identifier on %d files" % cleared)
     return cleared
 
 
 class DesktopApi:
-    """暴露给页面 JS 的 `window.pywebview.api.*`。"""
+    """暴露给页面 JS 的 `window.pywebview.api.*`。
+
+    ⚠️ 所有内部持有对象必须以下划线开头（私有属性）。
+    pywebview 6.2.x 在页面导航完成时注入 JS 桥接对象，`webview.util.inject_pywebview()`
+    里的 get_functions() 会递归内省 js_api 的**所有公开属性**（名字不以 `_` 开头且未标
+    `_serializable = False` 的属性，类实例还会被继续展开）。曾把窗口存成公开属性
+    `self.window`，内省便一路走进 Window → native（WinForms Form / WebView2 控件）的
+    .NET 对象图：在持有 GIL 的注入线程里做大量跨线程/COM 访问（触发 RecursionError 风暴），
+    同时 UI 线程靠 500ms 的 Python timer_tick 与阻塞式 Control.Invoke 回抢 GIL，
+    形成循环等待 → 消息泵停摆 → Windows 把窗口置灰并显示「(未响应)」卡死数十秒乃至不恢复。
+    所以这里只允许出现「公开方法」（会被暴露成 JS API）和「下划线私有属性」。
+    """
 
     def __init__(self, base_url):
-        self.base_url = base_url
-        self.window = None
+        self._base_url = base_url
+        self._window = None
 
     def desktop_ready(self, info=None):
         runtime.log_line("desktop_ready %s" % (info if info is not None else ""))
@@ -91,7 +102,7 @@ class DesktopApi:
             start = str(Path.home())
         try:
             folder = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or webview.FOLDER_DIALOG
-            res = self.window.create_file_dialog(
+            res = self._window.create_file_dialog(
                 folder, directory=start, allow_multiple=False)
         except Exception as e:
             runtime.log_line("choose_out_dir error: %r" % (e,))
@@ -108,7 +119,7 @@ class DesktopApi:
         if rel.startswith("http://") or rel.startswith("https://"):
             url = rel
         else:
-            url = self.base_url.rstrip("/") + "/" + rel.lstrip("/")
+            url = self._base_url.rstrip("/") + "/" + rel.lstrip("/")
         try:
             webbrowser.open(url)
         except Exception as e:
@@ -118,7 +129,7 @@ class DesktopApi:
     def open_ui_in_browser(self):
         """在系统默认浏览器中打开导出界面（完整浏览器能力兜底）。"""
         try:
-            webbrowser.open(self.base_url)
+            webbrowser.open(self._base_url)
         except Exception as e:
             runtime.log_line("open_ui_in_browser error: %r" % (e,))
         return True
@@ -147,8 +158,10 @@ def run():
     runtime.log_line("desktop start frozen=%s platform=%s account=%s user_dir=%s wx_root=%s" % (
         runtime.FROZEN, sys.platform, runtime.ACCOUNT, runtime.USER_DIR, runtime.WX_ROOT))
     if runtime.IS_WIN and runtime.FROZEN:
+        _t0 = time.time()
         try:
-            _clear_zone_identifiers()
+            _n = _clear_zone_identifiers()
+            runtime.log_line("zone identifier cleanup done: cleared=%d in %.2fs" % (_n, time.time() - _t0))
         except Exception as e:
             runtime.log_line("zone identifier cleanup failed: %r" % (e,))
     cfg = cfgmod.load_config()
@@ -166,8 +179,10 @@ def run():
                 APP_TITLE, base_url, js_api=api,
                 width=1200, height=800, min_size=(960, 640),
                 background_color="#f4f5f7")
-            api.window = win
+            api._window = win
+            runtime.log_line("native window created; starting webview loop")
             webview.start()
+            runtime.log_line("webview loop finished")
         except Exception as e:
             # 原生窗口不可用（如 Windows 缺少 WebView2 Runtime）时，用默认浏览器打开界面兜底
             runtime.log_line("webview unavailable: %r" % (e,))
