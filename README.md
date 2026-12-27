@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Windows%20x64-111111">
-  <img alt="version" src="https://img.shields.io/badge/version-1.1.1-07C160">
+  <img alt="version" src="https://img.shields.io/badge/version-1.1.7-07C160">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB">
   <img alt="license" src="https://img.shields.io/badge/license-personal%20use%20only-6b7280">
 </p>
@@ -25,6 +25,7 @@
   - 语音：SILK 解码为 24kHz WAV 可直接播放，同时保留原始 `.silk`；
   - 视频：原件复制、预览封面、HEVC 转码兼容，文件不完整会明确提示；
   - 文件、微信表情（内置小黄脸表情包还原为图片）；
+  - 视频号动态 / 直播 / 名片卡片（封面 + 文案 + 作者栏 + 认证主体；视频号视频由微信加密且不保存在本地，离线无法播放，卡片标注「需在微信查看」，点击提示回微信查看原消息；`messages.json` 保留直链等元数据供溯源）；
   - 聊天记录里的时间、发送者、越界缺口等均按原始数据呈现。
 - **可浏览、可溯源**：
   - `index.html` 归档总入口，每个会话一份 `chat.html` + `messages.json` + 本地化媒体；页面搜索只高亮定位、不过滤消息，保持上下文完整可见（回车跳下一条，Esc 清空）；
@@ -41,7 +42,7 @@
 
 ### macOS 桌面版（Apple Silicon）
 
-1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.1-macOS-arm64.zip` 并解压；
+1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.7-macOS-arm64.zip` 并解压；
 2. 把 `WxArchive.app` 拖到「应用程序」；
 3. 本应用为本地 ad-hoc 签名、未经 Apple 公证。首次打开若提示「无法验证开发者 / 已损坏」：
    - 访达中右键 `WxArchive.app` → 打开 → 再点「打开」；或
@@ -52,7 +53,7 @@
 
 ### Windows 桌面版（x64）
 
-1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.1-Windows-x64.zip` 并解压，得到 `WxArchive-Windows` 文件夹（请整体保留，不要只拷贝 exe）；
+1. 在 [Releases](../../releases) 下载 `WxArchive-1.1.7-Windows-x64.zip` 并解压，得到 `WxArchive-Windows` 文件夹（请整体保留，不要只拷贝 exe）；
 2. 双击 `WxArchive.exe` 打开桌面窗口；脚本或排障用同目录的 `WxArchiveCLI.exe`（控制台版，子命令相同）；
 3. 程序未做数字签名，若 SmartScreen 提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」；
 4. 若系统缺少 WebView2 Runtime，程序会自动改用默认浏览器打开本地界面并弹窗提示地址。
