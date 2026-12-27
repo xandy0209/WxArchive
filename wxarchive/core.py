@@ -992,6 +992,22 @@ def finder_duration_text(value):
     return "%d:%02d" % (sec // 60, sec % 60)
 
 
+def finder_usable_url(url):
+    """视频号卡片可用于「打开」的链接：仅接受 http(s)，排除「版本过低请升级」占位链接。
+
+    51 视频号的媒体直链在 <finderFeed><mediaList><media><url>（host 为 wxapp.tc.qq.com /
+    finder.video.qq.com 等 CDN）；外层 <appmsg><url> 绝大多数是 support.weixin.qq.com 占位页。
+    """
+    u = (url or "").strip()
+    if not re.match(r"^https?://", u, re.I):
+        return ""
+    m = re.match(r"^https?://([^/:?#]+)", u, re.I)
+    host = (m.group(1) if m else "").lower()
+    if host == "support.weixin.qq.com":
+        return ""
+    return u
+
+
 def parse_finder(body=None):
     """解析视频号类 appmsg：51 视频号动态（finderFeed）/ 63 视频号直播（finderLive）/
     50 视频号名片（findernamecard）/ 35 旧视频号卡片（title/des）。
@@ -999,6 +1015,8 @@ def parse_finder(body=None):
     微信卡片里的 <title> 多为「当前版本不支持展示该内容…」占位提示，真实信息在
     <finderFeed> 等节点里：nickname 作者、desc 文案、bizNickname 认证主体、
     mediaList 首项含封面 URL 与 videoPlayDuration。返回仅含非空字段的 dict 或 None。
+    url：可用于「打开」的 CDN 直链（仅 51 视频/35 旧卡片可能有；图集/直播/名片/占位链接为空），
+    微信只在消息 XML 里保留下发时的签名直链，token 约 1~2 天过期，过期后 CDN 返回 400。
     """
     src = body or ""
     mm = re.search(r"<appmsg.*?<type>(\d+)</type>", src, re.S)
@@ -1034,8 +1052,13 @@ def parse_finder(body=None):
             fx["duration"] = gt("videoPlayDuration", ms)
             if not fx["desc"]:
                 fx["desc"] = gt("title", ms)
+            fx["url"] = finder_usable_url(gt("url", ms))
+        if not fx.get("url"):
+            # 少数 51 消息外层 <appmsg><url> 直接就是 CDN 直链（其余是升级提示占位页）
+            fx["url"] = finder_usable_url(gt("url", seg_of("appmsg")))
     elif sub == 63:
         f = seg_of("finderLive")
+        # 直播外层偶尔出现的 CDN 链接是封面图（20304 stodownload），不是可回放的直播流，不入 url
         fx = {"kind": "live", "author": gt("nickname", f), "desc": gt("desc", f),
               "username": gt("finderUsername", f), "biz": gt("bizNickname", f),
               "object_id": gt("finderLiveID", f), "live_status": gt("liveStatus", f)}
@@ -1045,7 +1068,8 @@ def parse_finder(body=None):
               "auth_job": gt("auth_job", f), "username": gt("username", f)}
     else:  # 35
         am = seg_of("appmsg")
-        fx = {"kind": "video", "desc": gt("title", am) or gt("des", am)}
+        fx = {"kind": "video", "desc": gt("title", am) or gt("des", am),
+              "url": finder_usable_url(gt("url", am))}
     fx = {k: v for k, v in fx.items() if v not in ("", None)}
     if not (fx.get("author") or fx.get("desc") or fx.get("auth_job")):
         return None
@@ -1073,9 +1097,13 @@ def finder_display(fx):
 
 
 def render_finder_bubble(fx, rich=None):
-    """视频号卡片：本地缓存封面（如有）+ 文案 + 底部「视频号 · 作者」栏。
+    """视频号卡片：本地缓存封面（如有）+ 文案 + 底部「视频号 · 作者」栏 + 打开入口。
 
     rich：文本渲染函数（export_one 内的 render_rich_text，负责表情与换行）。
+    微信不把视频号视频/图集保存到本地，只有消息 XML 下发的 CDN 直链（fx["url"]，
+    token 约 1~2 天过期）能打开：有直链时整张卡片是 <a target="_blank">，点击先由
+    chat.html 脚本 HEAD 探测直链，仍有效则新标签播放，已过期（400）则提示回微信查看原消息；
+    无直链（图集无首图 / 直播 / 名片 / 占位链接）渲染为不可跳转的卡片，点击给出同样提示。
     """
     if rich is None:
         rich = lambda s: esc(s or "").replace("\n", "<br>")
@@ -1106,15 +1134,28 @@ def render_finder_bubble(fx, rich=None):
         else:
             desc = (author + " 的视频号") if author else "视频号"
     who = esc(author) if author else "视频号"
-    tip = ""
+    link = finder_usable_url(fx.get("url"))
+    if link:
+        act = "播放 ↗" if (kind == "feed" and (fx.get("feed_type") or "4") != "2") else "打开 ↗"
+        open_html = '<span class="fx-open">%s</span>' % act
+        base_tip = "点击在浏览器打开（视频号 CDN 直链约 2 天内有效，过期后请回微信查看原消息）"
+    else:
+        open_html = '<span class="fx-open muted">需在微信查看</span>'
+        base_tip = "视频号内容不随微信保存到本地，无法离线打开；请在微信中查看原消息"
     if biz and biz != author:
-        tip = ' title="视频号认证主体：%s"' % esc(biz)
+        tip = "视频号认证主体：%s · %s" % (biz, base_tip)
+    else:
+        tip = base_tip
     foot = ('<div class="fx-foot"><span class="fx-ico">%s</span>'
-            '<span class="fx-author"%s>%s</span><span class="fx-kind">%s</span></div>'
-            % (FINDER_GLYPH_SVG, tip, who, badge))
-    return ('<div class="bubble fx">%s<div class="fx-txt">'
-            '<div class="fx-desc">%s</div>%s</div></div>'
-            % (cover, rich(desc), foot))
+            '<span class="fx-author">%s</span><span class="fx-kind">%s</span>%s</div>'
+            % (FINDER_GLYPH_SVG, who, badge, open_html))
+    body = '<div class="fx-txt"><div class="fx-desc">%s</div>%s</div>' % (rich(desc), foot)
+    if link:
+        return ('<a class="bubble fx fx-link" href="%s" target="_blank" '
+                'rel="noopener noreferrer" title="%s">%s%s</a>'
+                % (esc(link), esc(tip), cover, body))
+    return ('<div class="bubble fx" data-fx-tip="%s" title="%s">%s%s</div>'
+            % (esc(tip), esc(tip), cover, body))
 
 
 LOC_FIELDS = (
@@ -1406,7 +1447,14 @@ a.bubble.mp:hover .mp-open{text-decoration:underline}
 .m .bubble.mp .mp-src{flex:0 1 auto;min-width:0;font-size:11.5px;color:#7d7d7d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .m .bubble.mp .mp-kind{flex:none;font-size:10.5px;color:#9a9a9a;border:1px solid #e6e6e6;border-radius:3px;padding:0 4px;line-height:1.5}
 .m .bubble.mp .mp-open{margin-left:auto;flex:none;font-size:11px;color:#576b95;white-space:nowrap}
-.m .bubble.fx,.m.self .bubble.fx{padding:0;background:#fff;width:282px;max-width:100%%;overflow:hidden;display:block}
+.m .bubble.fx,.m.self .bubble.fx{padding:0;background:#fff;width:282px;max-width:100%%;overflow:hidden;display:block;text-decoration:none;color:inherit}
+a.bubble.fx{cursor:pointer;transition:box-shadow .15s,transform .15s}
+a.bubble.fx:hover{box-shadow:0 3px 10px rgba(0,0,0,.13);transform:translateY(-1px)}
+a.bubble.fx:hover .fx-open{text-decoration:underline}
+.m .bubble.fx .fx-open{margin-left:auto;flex:none;font-size:11px;color:#576b95;white-space:nowrap}
+.m .bubble.fx .fx-open.muted{color:#b8b8b8}
+.fxtoast{position:fixed;left:50%%;bottom:36px;transform:translateX(-50%%);background:rgba(28,28,28,.92);color:#fff;font-size:13px;line-height:1.6;padding:9px 16px;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.22);z-index:99;max-width:86vw;text-align:center;opacity:0;transition:opacity .18s;pointer-events:none}
+.fxtoast.show{opacity:1}
 .m .bubble.fx .fx-cover{position:relative;height:150px;background:linear-gradient(135deg,#fff4e6 0%%,#eef5fb 55%%,#e8f7ef 100%%);display:flex;align-items:center;justify-content:center;overflow:hidden}
 .m .bubble.fx .fx-cover img{display:block;width:100%%;height:100%%;object-fit:cover}
 .m .bubble.fx .fx-cover.ph::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(250,157,59,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(250,157,59,.07) 1px,transparent 1px);background-size:16px 16px}
@@ -1556,6 +1604,45 @@ footer{max-width:920px;margin:0 auto;padding:0 14px 40px;color:#8a8a8a;font-size
       t.href=real; t.download=name; t.style.display='none';
       document.body.appendChild(t); t.click(); t.remove();
     });
+  });
+  // 视频号卡片：微信不把视频号内容保存到本地，只有消息 XML 下发的 CDN 直链可用（约 2 天内有效）。
+  // 点击带直链的卡片时先同步开一个空白标签页（避免 fetch 异步后被弹窗拦截），再 HEAD 探测直链：
+  // CDN 返回 Access-Control-Allow-Origin: *，200/206 → 跳到视频播放；400/403/404/410（token 过期）
+  // → 关掉空白页并提示回微信查看原消息；探测失败/超时 → 照常跳转，由浏览器自行处理。
+  var fxT=null;
+  function fxToast(msg){
+    var el=document.getElementById('fxtoast');
+    if(!el){ el=document.createElement('div'); el.id='fxtoast'; el.className='fxtoast'; document.body.appendChild(el); }
+    el.textContent=msg; el.classList.add('show');
+    clearTimeout(fxT);
+    fxT=setTimeout(function(){ el.classList.remove('show'); }, 3600);
+  }
+  document.addEventListener('click',function(e){
+    if(!e.target.closest) return;
+    var unplay=e.target.closest ? e.target.closest('.bubble.fx[data-fx-tip]') : null;
+    if(unplay){ fxToast(unplay.getAttribute('data-fx-tip')||'请在微信中查看原消息'); return; }
+    var a=e.target.closest('a.bubble.fx');
+    if(!a) return;
+    if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0) return;
+    var url=a.getAttribute('href');
+    if(!url) return;
+    e.preventDefault();
+    if(a.getAttribute('data-busy')) return;
+    if(!window.fetch){ window.open(url,'_blank'); return; }
+    a.setAttribute('data-busy','1');
+    var w=window.open('about:blank','_blank');
+    var done=false;
+    function finish(ok){
+      if(done) return; done=true; a.removeAttribute('data-busy');
+      if(ok){ if(w){ try{ w.opener=null; }catch(_){} try{ w.location.href=url; }catch(_){} } else { window.open(url,'_blank'); } }
+      else { if(w){ try{ w.close(); }catch(_){} } fxToast('视频号直链已过期（微信仅保留约 2 天），请在微信中查看原消息'); }
+    }
+    var ctl=window.AbortController?new AbortController():null;
+    var tm=setTimeout(function(){ if(ctl){ try{ ctl.abort(); }catch(_){} } }, 6000);
+    fetch(url,{method:'HEAD',mode:'cors',cache:'no-store',signal:ctl?ctl.signal:undefined}).then(function(r){
+      clearTimeout(tm);
+      finish(!(r.status===400||r.status===403||r.status===404||r.status===410));
+    }).catch(function(){ clearTimeout(tm); finish(true); });
   });
 })();
 </script>
@@ -2716,7 +2803,7 @@ h1{font-size:20px;margin:0 0 6px}
               "- `media/wxemoji/`：文本消息里的微信内置小黄脸表情（`[微笑]`/`[抱拳]`/`[OK]` 等标记）还原成的 128×128 PNG（`e_<hash8>.png`，来源 `wxarchive/assets/wxemoji/`，github.com/LinYanZhi/wechat-emoji）；`messages.json` 的 `text` 仍保留原始 `[名称]` 文本。",
               "- 合并转发（appmsg type=19）：解析 `recorditem` 内层记录为本页可展开卡片（发送人/时间/内容/图片），`messages.json` 的 `forward` 字段保存解析结果；内层图片从 `msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>[_t]`（V2 加密）解密到 `media/forward/fwd_<seq>_<项序号>.jpg`（原图）与 `*_t.jpg`（缩略图），页面直接显示缩略图、点击看原图；本机无缓存时仍显示 `[图片]` 摘要。内层语音/视频原件不在本机，仅展示摘要。",
               "- 链接/分享卡片（appmsg type=5）：解析 title/des/url/sourcedisplayname，页面渲染为卡片（标题、摘要、来源、缩略图，点击新标签打开链接）；缩略图取 `cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg` 复制到 `media/links/link_<seq>_<md5前8>.jpg`；`messages.json` 的 `link` 字段保存解析结果。",
-              "- 视频号（appmsg type=51 动态 / 63 直播 / 50 名片 / 35 旧卡片）：解析 finderFeed（nickname 作者、desc 文案、bizNickname 认证主体、mediaList 首项封面与时长）/ finderLive / findernamecard，页面渲染为视频号卡片（封面 + 文案 + 底部「视频号」标记与作者名；无缓存封面时显示示意封面）；封面取 `cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg` 复制到 `media/finders/finder_<seq>_<md5前8>.jpg`；`messages.json` 的 `finder` 字段保存解析结果（不含 URL，原文见 raw）。",
+              "- 视频号（appmsg type=51 动态 / 63 直播 / 50 名片 / 35 旧卡片）：解析 finderFeed（nickname 作者、desc 文案、bizNickname 认证主体、mediaList 首项封面与时长、媒体直链 `<url>`）/ finderLive / findernamecard，页面渲染为视频号卡片（封面 + 文案 + 底部「视频号」标记、作者名与打开入口；无缓存封面时显示示意封面）；封面取 `cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg` 复制到 `media/finders/finder_<seq>_<md5前8>.jpg`；`messages.json` 的 `finder` 字段保存解析结果（51 视频/35 旧卡片的 `url` 为 CDN 直链，占位升级链接不入库；另含 `feed_type`/`media_type`/`duration`/`object_id`/`username`，原文见 raw）。视频号视频/图集微信不保存到本地，只有这条直链可打开（token 约 1~2 天过期）：卡片有直链时整张可点击，页面脚本先 HEAD 探测——仍有效则在浏览器新标签播放，已过期（CDN 返回 400）则提示回微信查看原消息；图集有首图时可打开首图，直播/名片/无直链卡片标注「需在微信查看」，点击给出提示。",
               "- 位置消息（type=48）：解析 `<location x y label poiname poiCategoryTips poiBusinessHour poiPhone poiPriceTips .../>`，页面渲染为位置卡片（地点名、地址、分类/营业时间/电话/人均等标签、离线示意图、坐标及「地图 ↗」外链）；`messages.json` 的 `location` 字段保存解析结果（x=纬度 lat、y=经度 lng）。",
               "- 小程序卡片（appmsg type=33）：解析 title/sourcedisplayname/weappinfo（appid、version、pagepath、weappiconurl）/appattach（封面 md5、尺寸）/shareId，页面渲染为微信风格小程序卡片（标题、示意封面、「小程序」标记与来源名，离线可用；卡片封面缩略图仅存于微信客户端，不随归档导出）；整张卡片可点击打开：优先取 pagepath 参数中内嵌的 H5 链接（`web_url`，新标签页打开，如全景 `url=`、问卷星 `checkLink=`），否则用 `appid` + `pagepath` 拼出的微信明文 URL Scheme（`scheme`：`weixin://dl/business/?appid=...&path=...&query=...&env_version=release`）调用微信打开小程序；`messages.json` 的 `miniprogram` 字段保存解析结果（waerrpage 占位链接不入库，原文见 raw）。",
               "- `media/files/`：聊天中发送的原始文件（保留中文原名）。",
@@ -2776,7 +2863,7 @@ h1{font-size:20px;margin:0 0 6px}
             "text_emoji: 文本里的 [微笑]/[抱拳]/[OK] 等是微信内置小黄脸表情标记，导出时映射为 wxarchive/assets/wxemoji/<名称>.png（128x128，来自 github.com/LinYanZhi/wechat-emoji）并复制到 media/wxemoji/e_<hash8>.png；messages.json 的 text 保留原始 [名称] 文本",
             "forward: 合并转发（appmsg type=19）解析 recorditem 内层 XML：datalist/dataitem 的 datatype 1文本 2图片 3语音 4视频 5链接 6位置 8文件，页面渲染为可展开卡片；内层图片解密自 msg/attach/<convhash>/<YYYY-MM>/Rec/<recid>/Img/<项序号>（原图）与 <项序号>_t（缩略图）（V2 加密，解密后大小 = 声明 datasize/thumbsize），按文件序号⊆图片项下标且同月/尺寸匹配确定归属；内层语音/视频原件不在本机、仅展示摘要；messages.json 的 forward 字段保存解析结果（图片项含 image.thumb/image.full）",
             "link: 链接/分享卡片（appmsg type=5）解析 title/des/url/sourcedisplayname 渲染为卡片；缩略图取 cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg（明文 JPEG）复制到 media/links/；messages.json 的 link 字段保存解析结果",
-            "finder: 视频号（appmsg type=51 动态 / 63 直播 / 50 名片 / 35 旧卡片）解析 nickname/desc/bizNickname/封面与时长，页面渲染为视频号卡片（封面 + 文案 + 作者栏）；封面取 cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg 复制到 media/finders/；messages.json 的 finder 字段保存解析结果",
+            "finder: 视频号（appmsg type=51 动态 / 63 直播 / 50 名片 / 35 旧卡片）解析 nickname/desc/bizNickname/封面/时长与 51 媒体直链 <url>（占位升级链接不入库），页面渲染为视频号卡片（封面 + 文案 + 作者栏 + 打开入口）；有直链时整张卡片可点击，点击先 HEAD 探测直链是否仍有效：有效则新标签播放，过期（约 2 天）提示回微信查看原消息，无直链卡片标注「需在微信查看」；封面取 cache/<YYYY-MM>/Message/<convhash>/Thumb/<local_id>_<create_time>_thumb.jpg 复制到 media/finders/；messages.json 的 finder 字段保存解析结果（含 url）",
             "location: 位置消息（type=48）解析 <location .../> 渲染为卡片（poiname/label/poiCategoryTips/poiBusinessHour/poiPhone/poiPriceTips 等），页面离线示意图 + 坐标 + 地图外链；messages.json 的 location 字段保存解析结果（x=纬度 lat、y=经度 lng）",
             "miniprogram: 小程序卡片（appmsg type=33）解析 title/sourcedisplayname/weappinfo（appid/version/pagepath/weappiconurl）/appattach 封面信息，页面渲染为可点击卡片（标题 + 离线示意封面 + 小程序标记 + 来源）；优先以 pagepath 内嵌 H5 链接（web_url）在浏览器打开，否则用微信明文 URL Scheme（scheme，weixin://dl/business/?appid=...&path=...&query=...）打开小程序；messages.json 的 miniprogram 字段保存解析结果",
         ],
