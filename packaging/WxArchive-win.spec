@@ -102,6 +102,7 @@ hiddenimports = [
     "_cffi_backend",
     # 其他
     "bottle",
+    "wxarchive.updater",
     "typing_extensions",
     "ctypes.wintypes",
 ]

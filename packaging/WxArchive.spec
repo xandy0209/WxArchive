@@ -59,6 +59,7 @@ hiddenimports = [
     "webview.platforms.cocoa",
     "UniformTypeIdentifiers",
     "bottle",
+    "wxarchive.updater",
     "ctypes.wintypes",
 ]
 
@@ -169,8 +170,8 @@ app = BUNDLE(
         "CFBundleDisplayName": "微信聊天记录导出",
         "CFBundleName": "微信聊天记录导出",
         "LSApplicationCategoryType": "public.app-category.utilities",
-        "CFBundleShortVersionString": "1.1.7",
-        "CFBundleVersion": "1.1.7",
+        "CFBundleShortVersionString": "1.2.0",
+        "CFBundleVersion": "1.2.0",
         "NSHighResolutionCapable": True,
         "LSMinimumSystemVersion": "11.0",
         "NSHumanReadableCopyright": "微信聊天记录只读导出工具",

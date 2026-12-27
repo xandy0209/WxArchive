@@ -16,6 +16,7 @@ def default_out_dir():
 DEFAULTS = {
     "out_dir": "",
     "port": 8765,
+    "auto_check_update": True,
 }
 
 
@@ -44,6 +45,11 @@ def load_config():
         cfg["port"] = int(cfg.get("port") or 8765)
     except (TypeError, ValueError):
         cfg["port"] = 8765
+    v = cfg.get("auto_check_update")
+    if isinstance(v, str):
+        cfg["auto_check_update"] = v.strip().lower() not in ("0", "false", "off", "no", "")
+    else:
+        cfg["auto_check_update"] = bool(v) if v is not None else True
     return cfg
 
 

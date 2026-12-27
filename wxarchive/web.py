@@ -2,19 +2,73 @@
 import json
 import re
 import mimetypes
+import shutil
 import threading
 import time
 import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, parse_qs, unquote
 
-from . import config as cfgmod, core, runtime, scan as scanmod
+from . import config as cfgmod, core, runtime, scan as scanmod, updater
 
 JOB_LOCK = threading.Lock()
 JOB = {}
 CANCEL = {"flag": False}
+
+UPDATE_LOCK = threading.Lock()
+UPDATE = {"running": False, "phase": "idle", "done": 0, "total": 0,
+          "error": "", "version": "", "staging": None, "asset": ""}
+
+
+def _update_snap():
+    with UPDATE_LOCK:
+        return {
+            "running": bool(UPDATE["running"]), "phase": UPDATE["phase"],
+            "done": UPDATE["done"], "total": UPDATE["total"],
+            "error": UPDATE["error"], "version": UPDATE["version"],
+            "asset": UPDATE["asset"], "ready": UPDATE["phase"] == "ready",
+            "applying": UPDATE["phase"] == "applying",
+            "frozen": runtime.FROZEN, "current": updater.current_version(),
+        }
+
+
+def _discard_staging():
+    old = UPDATE.get("staging")
+    if old and old.get("stage_dir"):
+        try:
+            shutil.rmtree(old["stage_dir"], ignore_errors=True)
+        except Exception:
+            pass
+
+
+def _update_job():
+    """后台线程：重新查询最新 Release → 下载/校验/解压更新包。"""
+    try:
+        res = updater.check_update()
+        if not res.get("ok"):
+            raise updater.UpdateError(res.get("error") or "检查更新失败")
+        if not res.get("has_update"):
+            raise updater.UpdateError("当前已是最新版本 v%s" % (res.get("current") or ""))
+
+        def prog(phase, done=0, total=0):
+            with UPDATE_LOCK:
+                UPDATE.update({"phase": phase, "done": int(done or 0), "total": int(total or 0)})
+
+        st = updater.stage_update(res, progress=prog)
+        with UPDATE_LOCK:
+            tot = UPDATE["total"] or st.get("size") or 0
+            UPDATE.update({"phase": "ready", "done": tot, "total": tot,
+                           "staging": st, "version": res.get("latest") or "",
+                           "asset": st.get("asset") or "", "error": ""})
+    except Exception as e:
+        runtime.log_line("update job failed: %r" % (e,))
+        with UPDATE_LOCK:
+            UPDATE.update({"phase": "error", "error": str(e) or "升级失败"})
+    finally:
+        with UPDATE_LOCK:
+            UPDATE["running"] = False
 
 
 def _reset_job():
@@ -158,10 +212,22 @@ class Handler(BaseHTTPRequestHandler):
                 "scanned_at": doc.get("scanned_at"),
                 "config": cfg, "exported": _exported_info(out_dir),
                 "job": _snap(), "key": core.key_status(),
-                "desktop": runtime.FROZEN, "version": __import__("wxarchive").__version__,
+                "desktop": runtime.FROZEN, "frozen": runtime.FROZEN,
+                "auto_check_update": bool(cfg.get("auto_check_update", True)),
+                "version": __import__("wxarchive").__version__,
             })
         if p == "/api/job":
             return self._json(_snap())
+        if p == "/api/update/status":
+            return self._json(_update_snap())
+        if p == "/api/update/check":
+            qs = parse_qs(urlparse(self.path).query)
+            auto = "1" in (qs.get("auto") or [])
+            if auto and not cfg.get("auto_check_update", True):
+                return self._json({"ok": True, "skipped": True,
+                                   "current": updater.current_version()})
+            res = updater.check_update()
+            return self._json({k: v for k, v in res.items() if not k.startswith("_")})
         if p.startswith("/files/"):
             return self._serve_file(cfg, p[len("/files/"):])
         return self._json({"error": "not found"}, 404)
@@ -231,6 +297,40 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True, "config": cfg})
         if p == "/api/cancel":
             CANCEL["flag"] = True
+            return self._json({"ok": True})
+        if p == "/api/update/download":
+            with UPDATE_LOCK:
+                if UPDATE["running"] or UPDATE["phase"] in ("downloading", "verifying", "extracting", "starting"):
+                    return self._json({"ok": False, "error": "更新包正在下载中，请稍候"})
+                if UPDATE["phase"] == "ready" and UPDATE.get("staging"):
+                    return self._json({"ok": True, "ready": True})
+                _discard_staging()
+                UPDATE.update({"running": True, "phase": "starting", "done": 0, "total": 0,
+                               "error": "", "staging": None, "version": "", "asset": ""})
+            threading.Thread(target=_update_job, daemon=True).start()
+            return self._json({"ok": True})
+        if p == "/api/update/apply":
+            if JOB["running"]:
+                return self._json({"ok": False, "error": "导出任务进行中，请等待导出完成后再升级"}, 409)
+            with UPDATE_LOCK:
+                if UPDATE["phase"] != "ready" or not UPDATE.get("staging"):
+                    return self._json({"ok": False, "error": "更新包尚未就绪，请重新下载"}, 400)
+                st = UPDATE["staging"]
+                UPDATE["phase"] = "applying"
+            r = updater.apply_update(st)
+            if not r.get("ok"):
+                with UPDATE_LOCK:
+                    UPDATE["phase"] = "ready"
+                return self._json({"ok": False, "error": r.get("error") or "无法自动升级"})
+            updater.exit_soon(1.8)
+            return self._json({"ok": True, "restarting": True})
+        if p == "/api/update/reset":
+            with UPDATE_LOCK:
+                if UPDATE["running"]:
+                    return self._json({"ok": False, "error": "更新正在进行中，请稍候"})
+                _discard_staging()
+                UPDATE.update({"running": False, "phase": "idle", "done": 0, "total": 0,
+                               "error": "", "staging": None, "version": "", "asset": ""})
             return self._json({"ok": True})
         if p == "/api/extract-key":
             if JOB["running"]:

@@ -47,6 +47,31 @@
   .btn.primary:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
   .btn.danger { color: var(--danger); border-color: #f2b8b5; }
   .btn.small { padding: 3px 9px; font-size: 12px; }
+  .btn.small.update-avail { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.small.update-avail:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
+  .upd-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, .42); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 16px; }
+  .upd-modal { width: min(560px, 100%); max-height: 84vh; background: var(--card); border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, .28); display: flex; flex-direction: column; overflow: hidden; }
+  .upd-hd { flex: none; display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--line-soft); }
+  .upd-hd .t { font-size: 15px; font-weight: 600; }
+  .upd-hd .x { margin-left: auto; border: 0; background: transparent; font-size: 18px; line-height: 1; color: var(--text-3); padding: 2px 5px; border-radius: 6px; }
+  .upd-hd .x:hover:not(:disabled) { background: var(--line-soft); color: var(--text); }
+  .upd-hd .x:disabled { opacity: .35; cursor: not-allowed; }
+  .upd-bd { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .upd-meta { font-size: 12px; color: var(--text-2); display: flex; flex-wrap: wrap; gap: 4px 8px; }
+  .upd-meta b { color: var(--text); font-weight: 600; }
+  .upd-meta .dot { color: var(--text-3); }
+  .upd-notes { font-size: 13px; line-height: 1.65; color: var(--text); background: #fafbfc; border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; word-break: break-word; }
+  .upd-notes .upd-h2 { font-weight: 600; margin: 8px 0 4px; }
+  .upd-notes .upd-h2:first-child { margin-top: 0; }
+  .upd-notes .upd-h3 { font-weight: 600; margin: 6px 0 3px; }
+  .upd-notes .upd-li { margin: 2px 0 2px 2px; }
+  .upd-notes .upd-p { margin: 3px 0; }
+  .upd-notes .upd-gap { height: 4px; }
+  .upd-notes code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: #eef0f3; padding: 0 3px; border-radius: 4px; }
+  .upd-prog { display: flex; flex-direction: column; gap: 6px; }
+  .upd-prog-text { font-size: 12px; color: var(--text-2); }
+  .upd-ft { flex: none; display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--line-soft); flex-wrap: wrap; }
+  .upd-ft .hint-sm { margin-right: auto; font-size: 12px; color: var(--text-3); }
 
   main {
     flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px;
@@ -172,7 +197,7 @@
   .toast {
     position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(20px);
     background: #1d2129; color: #fff; border-radius: 8px; padding: 8px 16px; font-size: 13px;
-    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 20; max-width: 80vw;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 90; max-width: 80vw;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
@@ -210,6 +235,7 @@
   <h1>微信聊天记录导出</h1>
   <div class="meta" id="meta">加载中…</div>
   <div class="spacer"></div>
+  <button class="btn small" id="btnUpdate" title="检查是否有新版本">检查更新</button>
   <button class="btn small" id="btnRescan" title="重新读取微信数据库，刷新全部会话清单">重新扫描</button>
   <button class="btn small" id="btnKey" title="从本机微信获取 / 更新数据库密钥（仅保存在本机）">获取密钥</button>
   <button class="btn small" id="btnBrowser" hidden title="在系统默认浏览器中打开本界面">在浏览器中打开</button>
@@ -303,6 +329,26 @@
   </aside>
 </main>
 
+<div class="upd-mask" id="updMask" hidden>
+  <div class="upd-modal" role="dialog" aria-modal="true" aria-labelledby="updTitle">
+    <div class="upd-hd"><span class="t" id="updTitle">发现新版本</span><button class="x" id="updClose" title="关闭" aria-label="关闭">×</button></div>
+    <div class="upd-bd">
+      <div class="upd-meta" id="updMeta"></div>
+      <div class="upd-notes" id="updNotes"></div>
+      <div class="upd-prog" id="updProg" hidden>
+        <div class="bar"><i id="updBar"></i></div>
+        <div class="upd-prog-text" id="updProgText"></div>
+      </div>
+      <div class="banner err" id="updErr" hidden></div>
+    </div>
+    <div class="upd-ft">
+      <span class="hint-sm" id="updHint"></span>
+      <button class="btn" id="updRelease">前往 Release 页面</button>
+      <button class="btn primary" id="updGo">立即升级</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -314,7 +360,8 @@
     monthFrom: "", monthTo: "", monthList: [], monthMaps: {}, byIdx: {}, monthsLegacy: false,
     sortKey: null, sortDir: null,
     jobRunning: false, lastFinishedAt: null, loadedOnce: false,
-    desktop: false, desktopInit: false, keyInfo: null
+    desktop: false, desktopInit: false, keyInfo: null,
+    frozen: false, autoCheckUpdate: true, updateInfo: null, updBusy: false, updAutoChecked: false
   };
   function isDesktop() { return !!(window.pywebview && window.pywebview.api); }
   function initDesktop() {
@@ -382,6 +429,8 @@
     rebuildExported();
     renderKey(doc.key);
     if (doc.version) $("meta").dataset.version = doc.version;
+    S.frozen = !!doc.frozen;
+    S.autoCheckUpdate = doc.auto_check_update !== false;
     syncFormFromConfig(true);
     rebuildMonthData();
     rebuildMonthOptions();
@@ -734,6 +783,150 @@
     }).catch(function (e) { toast("获取密钥失败：" + e.message); })
       .then(function () { btn.disabled = false; btn.textContent = old; });
   };
+  // ---- 检查更新 / 一键升级 ----
+  function setUpdateAvail(info) {
+    S.updateInfo = info || null;
+    var b = $("btnUpdate");
+    if (info && info.has_update) {
+      b.textContent = "发现新版本 v" + info.latest;
+      b.classList.add("update-avail");
+      b.title = "发现新版本 v" + info.latest + "，点击查看并升级";
+    }
+  }
+  function maybeAutoCheckUpdate() {
+    if (S.updAutoChecked || !S.autoCheckUpdate) return;
+    S.updAutoChecked = true;
+    api("/api/update/check?auto=1").then(function (r) {
+      if (r && r.ok && r.has_update) setUpdateAvail(r);
+    }).catch(function () {});
+  }
+  function fmtDate(s) { return s ? String(s).slice(0, 10) : ""; }
+  function mdLite(s) {
+    var lines = String(s || "").replace(/\r/g, "").split("\n");
+    var out = [];
+    lines.forEach(function (ln) {
+      if (/^###\s+/.test(ln)) { out.push('<div class="upd-h3">' + esc(ln.replace(/^###\s+/, "")) + '</div>'); return; }
+      if (/^##\s+/.test(ln)) { out.push('<div class="upd-h2">' + esc(ln.replace(/^##\s+/, "")) + '</div>'); return; }
+      if (/^#\s+/.test(ln)) { out.push('<div class="upd-h2">' + esc(ln.replace(/^#\s+/, "")) + '</div>'); return; }
+      var t = esc(ln).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+      if (/^\s*[-*]\s+/.test(ln)) { out.push('<div class="upd-li">• ' + t.replace(/^\s*[-*]\s+/, "") + '</div>'); return; }
+      if (!ln.trim()) { out.push('<div class="upd-gap"></div>'); return; }
+      out.push('<div class="upd-p">' + t + '</div>');
+    });
+    return out.join("");
+  }
+  function openUpdateModal(info) {
+    info = info || {};
+    S.updateInfo = info;
+    $("updTitle").textContent = "发现新版本 v" + (info.latest || "");
+    var meta = [];
+    meta.push("当前版本 <b>v" + esc(info.current || "") + "</b>");
+    meta.push("最新版本 <b>v" + esc(info.latest || "") + "</b>");
+    if (info.published_at) meta.push("发布时间 " + esc(fmtDate(info.published_at)));
+    var a = info.asset || {};
+    if (a.size) meta.push("安装包 " + esc(fmtBytes(a.size)));
+    $("updMeta").innerHTML = meta.join('<span class="dot">·</span>');
+    $("updNotes").innerHTML = mdLite(info.notes || "（该版本未提供更新说明）");
+    $("updErr").hidden = true; $("updErr").textContent = "";
+    $("updProg").hidden = true; $("updBar").style.width = "0%"; $("updProgText").textContent = "";
+    $("updGo").hidden = false; $("updGo").disabled = false; $("updGo").textContent = "立即升级";
+    $("updRelease").disabled = false; $("updClose").disabled = false;
+    $("updHint").textContent = "";
+    if (S.frozen) {
+      if (!a.name) { $("updHint").textContent = "该版本暂无适用于当前平台的安装包"; $("updGo").disabled = true; }
+      else $("updHint").textContent = "升级包将从 GitHub 下载并校验 SHA256";
+    } else {
+      $("updHint").textContent = "源码模式不支持自动替换，请前往 Release 页面下载";
+      $("updGo").hidden = true;
+    }
+    S.updBusy = false;
+    $("updMask").hidden = false;
+  }
+  function closeUpdateModal() {
+    if (S.updBusy) return;
+    $("updMask").hidden = true;
+  }
+  function openReleasePage() {
+    var url = (S.updateInfo && S.updateInfo.url) || "https://github.com/xandy0209/WxArchive/releases";
+    if (isDesktop()) {
+      try { window.pywebview.api.open_archive(url); return; } catch (e) {}
+    }
+    window.open(url, "_blank", "noopener");
+  }
+  function renderUpdProgress(st) {
+    var ph = st.phase || "";
+    $("updProg").hidden = false;
+    var bar = $("updBar"), txt = $("updProgText");
+    if (ph === "starting") { bar.style.width = "0%"; txt.textContent = "准备下载更新包…"; }
+    else if (ph === "downloading") {
+      var d = st.done || 0, t = st.total || 0;
+      var pct = t ? Math.min(100, Math.floor(d * 100 / t)) : 0;
+      bar.style.width = pct + "%";
+      txt.textContent = "正在下载更新包… " + fmtBytes(d) + (t ? " / " + fmtBytes(t) + "（" + pct + "%）" : "");
+    } else if (ph === "verifying") { bar.style.width = "100%"; txt.textContent = "正在校验 SHA256…"; }
+    else if (ph === "extracting") { bar.style.width = "100%"; txt.textContent = "正在解压更新包…"; }
+    else if (ph === "ready") { bar.style.width = "100%"; txt.textContent = "更新包已就绪，正在替换程序…"; }
+    else if (ph === "applying") { bar.style.width = "100%"; txt.textContent = "正在替换程序并重启，请稍候…"; }
+  }
+  function updFail(msg) {
+    S.updBusy = false;
+    $("updErr").textContent = msg || "升级失败";
+    $("updErr").hidden = false;
+    $("updGo").disabled = false; $("updGo").textContent = "重试";
+    $("updRelease").disabled = false; $("updClose").disabled = false;
+  }
+  function pollUpdateStatus() {
+    api("/api/update/status").then(function (st) {
+      if (!st) throw new Error("无法获取升级状态");
+      renderUpdProgress(st);
+      if (st.phase === "error") { updFail(st.error || "升级失败"); return; }
+      if (st.phase === "ready") {
+        api("/api/update/apply", {}).then(function (r) {
+          if (r && r.ok) {
+            $("updProgText").textContent = "正在替换程序并重启，请稍候…（窗口自动关闭后新版本会自动打开）";
+            $("updErr").hidden = true;
+            setTimeout(function () {
+              if (!S.updBusy) return;
+              $("updErr").textContent = "未检测到程序自动重启，请手动重新打开软件；若仍为旧版本请前往 Release 页面手动下载。";
+              $("updErr").hidden = false;
+              $("updClose").disabled = false;
+            }, 15000);
+          } else {
+            updFail((r && r.error) || "无法自动替换");
+          }
+        }).catch(function (e) { updFail(e.message); });
+        return;
+      }
+      setTimeout(pollUpdateStatus, 500);
+    }).catch(function (e) { updFail(e.message); });
+  }
+  function startUpgrade() {
+    if (S.updBusy) return;
+    S.updBusy = true;
+    $("updErr").hidden = true;
+    $("updGo").disabled = true; $("updRelease").disabled = true; $("updClose").disabled = true;
+    $("updProg").hidden = false; $("updBar").style.width = "0%"; $("updProgText").textContent = "准备下载更新包…";
+    api("/api/update/download", {}).then(function (r) {
+      if (!r || r.ok === false || r.error) throw new Error((r && r.error) || "无法开始下载");
+      pollUpdateStatus();
+    }).catch(function (e) { updFail(e.message); });
+  }
+  $("btnUpdate").onclick = function () {
+    if (S.updateInfo && S.updateInfo.has_update) { openUpdateModal(S.updateInfo); return; }
+    var b = this; b.disabled = true; b.textContent = "检查中…";
+    api("/api/update/check").then(function (r) {
+      if (!r || !r.ok) { toast("检查更新失败：" + ((r && r.error) || "网络不可用")); return; }
+      if (r.has_update) { setUpdateAvail(r); openUpdateModal(r); }
+      else toast("当前已是最新版本 v" + r.current);
+    }).catch(function (e) { toast("检查更新失败：" + e.message); })
+      .then(function () { b.disabled = false; if (!S.updateInfo || !S.updateInfo.has_update) b.textContent = "检查更新"; });
+  };
+  $("updClose").onclick = closeUpdateModal;
+  $("updRelease").onclick = openReleasePage;
+  $("updGo").onclick = startUpgrade;
+  $("updMask").addEventListener("click", function (e) { if (e.target === $("updMask")) closeUpdateModal(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("updMask").hidden) closeUpdateModal(); });
+
   $("btnPickDir").onclick = function () {
     if (!isDesktop()) return;
     try {
@@ -885,6 +1078,7 @@
     if (doc && doc.error) { toast("加载失败：" + doc.error); return; }
     S.lastFinishedAt = (doc.job && doc.job.finished_at) || null;
     applyState(doc);
+    maybeAutoCheckUpdate();
     S.jobRunning = !!(doc.job && doc.job.running);
     if (S.jobRunning) poll(); else setTimeout(poll, 1200);
   }).catch(function (e) {

@@ -157,6 +157,11 @@ def run():
     """启动本地服务 + 原生窗口（须在主线程调用，阻塞直到窗口关闭）。"""
     runtime.log_line("desktop start frozen=%s platform=%s account=%s user_dir=%s wx_root=%s" % (
         runtime.FROZEN, sys.platform, runtime.ACCOUNT, runtime.USER_DIR, runtime.WX_ROOT))
+    try:
+        from . import updater
+        updater.cleanup_staging()
+    except Exception:
+        pass
     if runtime.IS_WIN and runtime.FROZEN:
         _t0 = time.time()
         try:

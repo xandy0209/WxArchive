@@ -139,10 +139,75 @@ def cmd_config(args):
     if args.port:
         cfg["port"] = int(args.port)
         changed = True
+    if getattr(args, "auto_check_update", None) is not None:
+        cfg["auto_check_update"] = (args.auto_check_update == "on")
+        changed = True
     if changed:
         cfgmod.save_config(cfg)
         print("已保存配置: %s" % cfgmod.CONFIG_PATH)
     print(json.dumps(cfg, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_update(args):
+    from . import updater
+    res = updater.check_update()
+    if not res.get("ok"):
+        print("检查更新失败：%s" % (res.get("error") or "未知错误"))
+        return 1
+    cur, latest = res["current"], res["latest"]
+    if not res.get("has_update"):
+        print("当前已是最新版本 v%s" % cur)
+        return 0
+    print("发现新版本 v%s（当前 v%s）" % (latest, cur))
+    if res.get("published_at"):
+        print("发布时间：%s" % res["published_at"])
+    if res.get("url"):
+        print("发布页：%s" % res["url"])
+    notes = (res.get("notes") or "").strip()
+    if notes:
+        print("-" * 60)
+        print(notes)
+        print("-" * 60)
+    if args.check:
+        return 0
+    if not runtime.FROZEN:
+        print("提示：源码模式不支持自动替换，请前往发布页手动下载安装（或使用 --check 仅检查）。")
+        return 0
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("非交互环境请加 --yes 确认自动升级。")
+            return 0
+        try:
+            ans = input("是否立即下载并升级？[y/N] ").strip().lower()
+        except EOFError:
+            ans = ""
+        if ans not in ("y", "yes"):
+            print("已取消。")
+            return 0
+    last = {"pct": -1}
+    def _prog(phase, done=0, total=0):
+        if phase == "downloading":
+            pct = int(done * 100 / total) if total else 0
+            if pct // 5 != last["pct"]:
+                last["pct"] = pct // 5
+                print("\r正在下载更新包… %d%%（%.1f / %.1f MB）" % (
+                    pct, done / 1048576.0, total / 1048576.0), end="", flush=True)
+        elif phase == "verifying":
+            print("\n正在校验 SHA256…", flush=True)
+        elif phase == "extracting":
+            print("正在解压更新包…", flush=True)
+    try:
+        st = updater.stage_update(res, progress=_prog)
+    except Exception as e:
+        print("\n升级失败：%s" % e)
+        return 1
+    print("更新包已就绪：%s" % (st.get("asset") or ""))
+    r = updater.apply_update(st)
+    if not r.get("ok"):
+        print("无法自动替换：%s" % r.get("error"))
+        return 1
+    print("正在替换程序并重启，请稍候…")
     return 0
 
 
@@ -172,7 +237,13 @@ def main(argv=None):
     cp = sub.add_parser("config", help="查看 / 修改配置")
     cp.add_argument("--out", help="默认输出目录")
     cp.add_argument("--port", type=int, help="Web 端口")
+    cp.add_argument("--auto-check-update", choices=["on", "off"], help="启动时是否自动检查更新（默认 on）")
     cp.set_defaults(func=cmd_config)
+
+    up = sub.add_parser("update", help="检查并升级到最新版本（GitHub Release）")
+    up.add_argument("--check", action="store_true", help="只检查是否有新版本，不下载")
+    up.add_argument("--yes", "-y", action="store_true", help="确认下载并自动安装更新（不询问）")
+    up.set_defaults(func=cmd_update)
 
     ap = sub.add_parser("app", help="启动桌面窗口（打包后的 .app 双击默认行为）")
     ap.set_defaults(func=cmd_app)
@@ -182,6 +253,12 @@ def main(argv=None):
     kp.set_defaults(func=cmd_keyrun)
 
     args = p.parse_args(argv)
+    if getattr(args, "cmd", None) != "update":
+        try:
+            from . import updater
+            updater.cleanup_staging()
+        except Exception:
+            pass
     if not getattr(args, "func", None):
         if runtime.FROZEN and argv is None:
             exe_stem = Path(sys.executable).stem.lower()
